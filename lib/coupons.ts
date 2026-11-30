@@ -29,8 +29,8 @@ export class CouponError extends Error {
     super(message);
   }
 }
-const MAX_DISCOUNT_CENTS = 10_000;
-const GAME_MIN_SUBTOTAL_CENTS = 10_000;
+export const MAX_DISCOUNT_CENTS = 10_000;
+export const GAME_MIN_SUBTOTAL_CENTS = 10_000;
 const GAME_DISCOUNT_BUCKETS = 100;
 const FIXED_GAME_CODE_PREFIX = "GAME-FIXED-";
 

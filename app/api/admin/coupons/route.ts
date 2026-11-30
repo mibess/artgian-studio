@@ -1,13 +1,17 @@
-import { requestOrigin } from "../../../../lib/request-origin";
 import { and, eq } from "drizzle-orm";
 import { getDb } from "../../../../db";
 import { coupons } from "../../../../db/schema";
 import { hasAdminAccess } from "../../../../lib/admin-access";
 import {
+  couponFilterParams,
+  readCouponFilters,
+} from "../../../../lib/admin-coupon-filters";
+import {
   adminCouponSchema,
   cleanupExpiredGameCoupons,
   CouponError,
 } from "../../../../lib/coupons";
+import { requestOrigin } from "../../../../lib/request-origin";
 
 function optionalInteger(value: FormDataEntryValue | null) {
   return value ? Number(value) : null;
@@ -26,41 +30,62 @@ function date(value: FormDataEntryValue | null) {
     throw new CouponError("Data inválida.");
   return parsed.toISOString();
 }
+
+function isDuplicateCode(error: unknown) {
+  for (let cause = error; cause instanceof Error; cause = cause.cause) {
+    if (/unique constraint failed: coupons\.code/i.test(cause.message)) return true;
+  }
+  return false;
+}
+
 export async function POST(request: Request) {
   if (!hasAdminAccess(request.headers))
     return Response.json(
       { error: "Autenticação necessária." },
       { status: 401 },
     );
-  if (request.headers.get("origin") !== requestOrigin(request))
+  const origin = requestOrigin(request);
+  if (request.headers.get("origin") !== origin)
     return Response.json({ error: "Origem inválida." }, { status: 403 });
-  const target = new URL("/admin/descontos", requestOrigin(request));
+  const wantsJson = request.headers.get("accept") === "application/json";
+  const target = new URL("/admin/descontos#cupons", origin);
   try {
-    const form = await request.formData();
+    const form = await request.formData().catch(() => {
+      throw new CouponError("Não foi possível ler os dados do formulário.");
+    });
+    const filters = readCouponFilters({
+      q: form.get("q"),
+      source: form.get("source"),
+      status: form.get("status"),
+      page: form.get("page"),
+    });
+    target.search = couponFilterParams(filters).toString();
+
     const action = form.get("action");
     const db = await getDb();
     if (action === "cleanup") {
       const count = await cleanupExpiredGameCoupons(db);
-      target.searchParams.set(
-        "message",
-        `${count} cupom(ns) expirado(s) do jogo excluído(s).`,
-      );
+      let message = `${count} cupons expirados do jogo foram excluídos.`;
+      if (count === 0) message = "Nenhum cupom expirado do jogo para excluir.";
+      if (count === 1) message = "1 cupom expirado do jogo foi excluído.";
+      target.searchParams.set("message", message);
     } else if (action === "delete") {
       const deleted = await db
         .delete(coupons)
         .where(eq(coupons.id, String(form.get("id"))))
         .returning();
-      if (!deleted.length) throw new CouponError("Cupom não encontrado.");
+      if (!deleted.length) throw new CouponError("Cupom não encontrado.", 404);
       target.searchParams.set(
         "message",
         "Cupom excluído. Pedidos existentes mantêm o desconto contratado.",
       );
     } else if (action === "create" || action === "update") {
+      const kind = form.get("kind");
       const parsed = adminCouponSchema.safeParse({
         code: form.get("code"),
-        kind: form.get("kind"),
+        kind,
         value:
-          form.get("kind") === "percent"
+          kind === "percent"
             ? Number(form.get("value"))
             : cents(form.get("value")),
         active: form.get("active") === "on",
@@ -75,10 +100,30 @@ export async function POST(request: Request) {
           ? cents(form.get("maxDiscount"))
           : null,
       });
-      if (!parsed.success)
-        throw new CouponError(
-          parsed.error.issues.map((issue) => issue.message).join(" "),
+      if (!parsed.success) {
+        const fieldMessages = new Map([
+          ["kind", "Selecione o tipo de desconto."],
+          [
+            "value",
+            kind === "percent"
+              ? "Informe um percentual inteiro de 1 a 100%."
+              : "Informe um valor fixo entre R$ 0,01 e R$ 1.000.000,00, com até duas casas decimais.",
+          ],
+          [
+            "minSubtotalCents",
+            "Informe uma compra mínima entre R$ 0,00 e R$ 1.000.000,00, com até duas casas decimais.",
+          ],
+          [
+            "maxDiscountCents",
+            "Informe um desconto máximo entre R$ 0,01 e R$ 1.000.000,00, com até duas casas decimais.",
+          ],
+          ["maxUses", "Informe um limite inteiro de 1 a 1.000.000 de usos."],
+        ]);
+        const messages = parsed.error.issues.map(
+          ({ path, message }) => fieldMessages.get(String(path[0])) ?? message,
         );
+        throw new CouponError([...new Set(messages)].join(" "));
+      }
       const now = new Date().toISOString();
       if (action === "create") {
         await db.insert(coupons).values({
@@ -88,6 +133,11 @@ export async function POST(request: Request) {
           createdAt: now,
           updatedAt: now,
         });
+        target.searchParams.set("created", parsed.data.code);
+        target.searchParams.set(
+          "message",
+          `Cupom salvo com o código ${parsed.data.code}.`,
+        );
       } else {
         const id = String(form.get("id"));
         await db.transaction(
@@ -97,9 +147,11 @@ export async function POST(request: Request) {
               .from(coupons)
               .where(eq(coupons.id, id))
               .limit(1);
-            if (!existing || existing.source !== "admin")
+            if (!existing) throw new CouponError("Cupom não encontrado.", 404);
+            if (existing.source !== "admin")
               throw new CouponError(
                 "Somente cupons manuais podem ser editados.",
+                403,
               );
             if (
               parsed.data.maxUses !== null &&
@@ -107,6 +159,7 @@ export async function POST(request: Request) {
             )
               throw new CouponError(
                 "O limite não pode ser menor que os usos e reservas existentes.",
+                409,
               );
             if (
               existing.allocatedUses > 0 &&
@@ -114,6 +167,7 @@ export async function POST(request: Request) {
             )
               throw new CouponError(
                 "O código não pode mudar depois de usado ou reservado.",
+                409,
               );
             await tx
               .update(coupons)
@@ -122,19 +176,33 @@ export async function POST(request: Request) {
           },
           { behavior: "immediate" },
         );
+        target.searchParams.set("message", "Cupom salvo com as alterações.");
       }
-      target.searchParams.set("message", "Cupom salvo.");
     } else {
       throw new CouponError("Ação inválida.");
     }
   } catch (error) {
-    const message =
+    const problem =
       error instanceof CouponError
-        ? error.message
-        : String(error).includes("UNIQUE") || String(error).includes("unique")
-          ? "Já existe um cupom com este código."
-          : "Não foi possível salvar o cupom. Confira os campos e tente novamente.";
-    target.searchParams.set("error", message);
+        ? error
+        : isDuplicateCode(error)
+          ? new CouponError("Já existe um cupom com este código.", 409)
+          : new CouponError(
+              "Não foi possível concluir a ação. Tente novamente.",
+              500,
+            );
+    if (wantsJson) {
+      return Response.json(
+        { error: problem.message },
+        { status: problem.status },
+      );
+    }
+    target.searchParams.set("error", problem.message);
+  }
+  if (wantsJson) {
+    return Response.json({
+      redirectTo: `${target.pathname}${target.search}${target.hash}`,
+    });
   }
   return Response.redirect(target, 303);
 }

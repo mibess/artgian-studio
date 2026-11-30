@@ -5,39 +5,93 @@ import { expect, test } from "@playwright/test";
 test("admin creates, edits, searches and deletes a coupon", async ({
   page,
 }) => {
-  const code = `E2E-${Date.now()}`;
+  const code = `E2E_TEST-${Date.now()}`;
   await loginAdmin(page);
   await page.goto("/admin/descontos");
+  const newCoupon = page.getByText("Novo cupom", { exact: true });
+  await newCoupon.click();
   const create = page
-    .locator("section")
-    .filter({ has: page.getByRole("heading", { name: "Novo cupom" }) });
-  await create.getByLabel("Código", { exact: true }).fill(code);
-  await create.getByLabel("Valor (% ou R$)", { exact: true }).fill("20");
-  await create.getByLabel("Reutilizável", { exact: true }).check();
-  await create.getByLabel("Limite total de usos, se reutilizável").fill("5");
+    .locator("form")
+    .filter({ has: page.getByRole("button", { name: "Criar cupom" }) });
+  const codeField = create.getByLabel("Código", { exact: true });
+  const kind = create.getByLabel("Tipo de desconto");
+  const percent = create.getByLabel("Percentual (%)", { exact: true });
+  const fixed = create.getByLabel("Valor fixo (R$)", { exact: true });
+  const useLimit = create.getByLabel("Limite total de usos");
+
+  await codeField.fill("E2E?TEST");
+  expect(
+    await codeField.evaluate((input: HTMLInputElement) => input.validity.patternMismatch),
+  ).toBe(true);
+  await codeField.fill(code);
+  await kind.selectOption({ label: "Valor fixo" });
+  await expect(percent).toBeHidden();
+  await fixed.fill("20.50");
+  expect(
+    await fixed.evaluate((input: HTMLInputElement) => input.validity.valid),
+  ).toBe(true);
+  await kind.selectOption({ label: "Percentual" });
+  await percent.fill("20.50");
+  expect(
+    await percent.evaluate((input: HTMLInputElement) => input.validity.stepMismatch),
+  ).toBe(true);
+  await percent.fill("20");
+  await expect(useLimit).toBeHidden();
+  await create.getByLabel("Vários usos", { exact: true }).check();
+  await useLimit.fill("5");
   await create.getByRole("button", { name: "Criar cupom" }).click();
-  await expect(page.getByRole("status")).toContainText("Cupom salvo");
+  await expect(
+    page.getByRole("status").filter({ hasText: "Cupom salvo" }),
+  ).toBeVisible();
+
+  const search = page.getByLabel("Buscar código");
+  await search.fill(code);
+  await page.getByLabel("Origem").selectOption("admin");
+  const status = page.getByLabel("Situação");
+  await status.selectOption("inactive");
+  await page.getByRole("button", { name: "Filtrar", exact: true }).click();
+  await expect(page.getByText("Nenhum cupom corresponde aos filtros")).toBeVisible();
+  await status.selectOption("active");
+  await page.getByRole("button", { name: "Filtrar", exact: true }).click();
+  await expect(page.getByRole("article")).toHaveCount(1);
   const row = page
     .getByRole("article")
     .filter({ has: page.getByRole("heading", { name: code, exact: true }) });
   await expect(row).toContainText("20%");
   await expect(row).toContainText("0 / 5 usos");
   await row.getByText("Editar cupom", { exact: true }).click();
-  await row.getByLabel("Valor (% ou R$)", { exact: true }).fill("30");
+  await row.getByLabel("Percentual (%)", { exact: true }).fill("30");
   await row.getByRole("button", { name: "Salvar alterações" }).click();
   await expect(row).toContainText("30%");
-  await page.getByLabel("Buscar código").fill(code);
-  await page.getByRole("button", { name: "Filtrar", exact: true }).click();
-  await expect(page.getByRole("article")).toHaveCount(1);
+  await expect(page).toHaveURL((url) =>
+    url.searchParams.get("q") === code &&
+    url.searchParams.get("source") === "admin" &&
+    url.searchParams.get("status") === "active");
+  await expect(search).toHaveValue(code);
+
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(
-    page.getByRole("heading", { name: "Descontos", exact: true }),
-  ).toBeVisible();
+  if (!(await codeField.isVisible())) {
+    await newCoupon.click();
+  }
+  await codeField.fill(code);
+  await percent.fill("45");
+  await create.getByRole("button", { name: "Criar cupom" }).click();
+  await expect(create.getByRole("alert")).toContainText(
+    "Já existe um cupom com este código.",
+  );
+  await expect(codeField).toHaveValue(code);
+  await expect(percent).toHaveValue("45");
+  await expect(row).toContainText("30%");
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth,
     ),
   ).toBe(true);
+  await create.getByRole("button", { name: "Fechar", exact: true }).click();
+  await expect(codeField).toBeHidden();
+  await expect(
+    page.getByRole("heading", { name: "Descontos", exact: true }),
+  ).toBeVisible();
   await page.screenshot({
     path: "test-results/coupons-admin-mobile.png",
     fullPage: true,
@@ -46,10 +100,15 @@ test("admin creates, edits, searches and deletes a coupon", async ({
   await row
     .getByRole("button", { name: `Confirmar exclusão de ${code}` })
     .click();
-  await expect(page.getByRole("status")).toContainText("Cupom excluído");
+  await expect(
+    page.getByRole("status").filter({ hasText: "Cupom excluído" }),
+  ).toBeVisible();
   await expect(
     page.getByRole("heading", { name: code, exact: true }),
   ).toHaveCount(0);
+  await page.getByRole("link", { name: "Limpar filtros" }).first().click();
+  await expect(search).toHaveValue("");
+  await expect(status).toHaveValue("");
 });
 
 test("authenticated customer applies and removes a real coupon in checkout", async ({
@@ -93,8 +152,9 @@ test("authenticated customer applies and removes a real coupon in checkout", asy
   );
   await page.getByLabel("Código do cupom").fill(code.toLowerCase());
   await page.getByRole("button", { name: "Aplicar cupom" }).click();
-  await expect(page.getByRole("status")).toContainText("21,96");
-  await expect(page.getByRole("status")).not.toContainText("Válido até");
+  const couponStatus = page.getByRole("status").filter({ hasText: `Cupom ${code} aplicado` });
+  await expect(couponStatus).toContainText("21,96");
+  await expect(couponStatus).not.toContainText("Válido até");
   await expect(page.locator("aside")).toContainText(`Desconto · ${code}`);
   await expect(page.getByRole("link", { name: "Ver meus pedidos", exact: true })).toHaveCount(0);
   const usage = await client.execute({
