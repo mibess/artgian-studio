@@ -28,7 +28,7 @@
   "dependencies": {
     "@libsql/client": "^0.17.4",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@upstash/qstash": "^2.11.3",
+    "@upstash/qstash": "^2.13.0",
     "better-auth": "^1.7.3",
     "drizzle-orm": "0.45.2",
     "lucide-react": "^1.37.0",
