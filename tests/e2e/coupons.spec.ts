@@ -5,14 +5,18 @@ import { expect, test } from "@playwright/test";
 test("admin creates, edits, searches and deletes a coupon", async ({
   page,
 }) => {
-  const code = `E2E_TEST-${Date.now()}`;
+  const code = `ATELIE_VERAO-${Date.now().toString(36).toUpperCase()}`;
   await loginAdmin(page);
   await page.goto("/admin/descontos");
-  const newCoupon = page.getByText("Novo cupom", { exact: true });
+  const newCoupon = page.getByRole("button", { name: "Novo cupom", exact: true });
+  await newCoupon.focus();
+  await page.keyboard.press("Enter");
+  const create = page.getByRole("dialog", { name: "Novo cupom", exact: true });
+  await expect(create.getByRole("group", { name: "Uso e condições" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(create).toBeHidden();
+  await expect(newCoupon).toBeFocused();
   await newCoupon.click();
-  const create = page
-    .locator("form")
-    .filter({ has: page.getByRole("button", { name: "Criar cupom" }) });
   const codeField = create.getByLabel("Código", { exact: true });
   const kind = create.getByLabel("Tipo de desconto");
   const percent = create.getByLabel("Percentual (%)", { exact: true });
@@ -44,9 +48,49 @@ test("admin creates, edits, searches and deletes a coupon", async ({
     page.getByRole("status").filter({ hasText: "Cupom salvo" }),
   ).toBeVisible();
 
+  const allCoupons = page.getByRole("link", { name: "Todos os cupons", exact: true });
+  const manualCoupons = page.getByRole("link", { name: "Manuais", exact: true });
+  const gameCoupons = page.getByRole("link", { name: "Do jogo", exact: true });
+  const client = createClient({ url: process.env.E2E_DATABASE_URL! });
+  const rewardId = crypto.randomUUID();
+  const rewardCode = `GAME-${rewardId.split("-")[0].toUpperCase()}`;
+  const createdAt = Date.now() - 35 * 60_000;
+  try {
+    await client.execute({
+      sql: `insert into coupons (id, code, source, kind, value, max_uses, min_subtotal_cents,
+        expires_at, created_at, updated_at) values (?, ?, 'game', 'percent', 10, 1, 10000, ?, ?, ?)`,
+      args: [
+        rewardId, rewardCode, new Date(createdAt + 30 * 60_000).toISOString(),
+        new Date(createdAt).toISOString(), new Date(createdAt).toISOString(),
+      ],
+    });
+    await page.goto("/admin/descontos");
+    await expect(allCoupons).toHaveAttribute("aria-current", "page");
+    const reward = page.getByRole("article").filter({
+      has: page.getByRole("heading", { name: rewardCode, exact: true }),
+    });
+    await expect(reward).toContainText("Expirado");
+    await expect(reward).toContainText("10%");
+    await expect(page.getByRole("heading", { name: code, exact: true })).toBeVisible();
+    const desktop = page.viewportSize()!;
+    await page.screenshot({ path: "test-results/coupons-admin-desktop.png", fullPage: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByRole("navigation", { name: "Menu administrativo" })).not.toBeInViewport();
+    await page.screenshot({ path: "test-results/coupons-admin-mobile.png", fullPage: true, animations: "disabled" });
+    await page.setViewportSize(desktop);
+
+    await gameCoupons.click();
+    await expect(gameCoupons).toHaveAttribute("aria-current", "page");
+    await expect(reward).toBeVisible();
+    await expect(page.getByRole("heading", { name: code, exact: true })).toHaveCount(0);
+  } finally {
+    await client.execute({ sql: "delete from coupons where id = ?", args: [rewardId] });
+    client.close();
+  }
+  await manualCoupons.click();
+  await expect(manualCoupons).toHaveAttribute("aria-current", "page");
   const search = page.getByLabel("Buscar código");
   await search.fill(code);
-  await page.getByLabel("Origem").selectOption("admin");
   const status = page.getByLabel("Situação");
   await status.selectOption("inactive");
   await page.getByRole("button", { name: "Filtrar", exact: true }).click();
@@ -59,9 +103,13 @@ test("admin creates, edits, searches and deletes a coupon", async ({
     .filter({ has: page.getByRole("heading", { name: code, exact: true }) });
   await expect(row).toContainText("20%");
   await expect(row).toContainText("0 / 5 usos");
-  await row.getByText("Editar cupom", { exact: true }).click();
-  await row.getByLabel("Percentual (%)", { exact: true }).fill("30");
-  await row.getByRole("button", { name: "Salvar alterações" }).click();
+  await row.getByRole("button", { name: "Editar cupom", exact: true }).click();
+  const edit = page.getByRole("dialog", { name: "Editar cupom", exact: true });
+  await expect(edit.getByLabel("Código", { exact: true })).toHaveValue(code);
+  await page.screenshot({ path: "test-results/coupons-admin-editor-desktop.png" });
+  await edit.getByLabel("Percentual (%)", { exact: true }).fill("30");
+  await edit.getByRole("button", { name: "Salvar alterações" }).click();
+  await expect(edit).toBeHidden();
   await expect(row).toContainText("30%");
   await expect(page).toHaveURL((url) =>
     url.searchParams.get("q") === code &&
@@ -70,9 +118,9 @@ test("admin creates, edits, searches and deletes a coupon", async ({
   await expect(search).toHaveValue(code);
 
   await page.setViewportSize({ width: 390, height: 844 });
-  if (!(await codeField.isVisible())) {
-    await newCoupon.click();
-  }
+  await newCoupon.click();
+  await expect(create).toBeVisible();
+  await page.screenshot({ path: "test-results/coupons-admin-editor-mobile.png" });
   await codeField.fill(code);
   await percent.fill("45");
   await create.getByRole("button", { name: "Criar cupom" }).click();
@@ -81,23 +129,27 @@ test("admin creates, edits, searches and deletes a coupon", async ({
   );
   await expect(codeField).toHaveValue(code);
   await expect(percent).toHaveValue("45");
-  await expect(row).toContainText("30%");
+  expect(
+    await create.evaluate((dialog) => dialog.scrollWidth <= dialog.clientWidth),
+  ).toBe(true);
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth,
     ),
   ).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(create).toBeHidden();
+  await expect(newCoupon).toBeFocused();
+  await newCoupon.click();
+  await expect(codeField).toHaveValue(code);
+  await expect(percent).toHaveValue("45");
   await create.getByRole("button", { name: "Fechar", exact: true }).click();
-  await expect(codeField).toBeHidden();
+  await expect(row).toContainText("30%");
   await expect(
     page.getByRole("heading", { name: "Descontos", exact: true }),
   ).toBeVisible();
-  await page.screenshot({
-    path: "test-results/coupons-admin-mobile.png",
-    fullPage: true,
-  });
-  await row.getByText("Excluir cupom", { exact: true }).click();
-  await row
+  await row.getByRole("button", { name: "Excluir cupom", exact: true }).click();
+  await page.getByRole("dialog")
     .getByRole("button", { name: `Confirmar exclusão de ${code}` })
     .click();
   await expect(
@@ -107,6 +159,7 @@ test("admin creates, edits, searches and deletes a coupon", async ({
     page.getByRole("heading", { name: code, exact: true }),
   ).toHaveCount(0);
   await page.getByRole("link", { name: "Limpar filtros" }).first().click();
+  await expect(allCoupons).toHaveAttribute("aria-current", "page");
   await expect(search).toHaveValue("");
   await expect(status).toHaveValue("");
 });

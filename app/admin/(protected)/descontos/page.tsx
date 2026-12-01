@@ -1,48 +1,37 @@
 import { and, desc, eq, sql } from "drizzle-orm";
-import { ChevronDown, Plus, Search } from "lucide-react";
+import { CalendarDays, Search, Ticket, Users } from "lucide-react";
 import Link from "next/link";
 import { getDb } from "../../../../db";
 import { coupons } from "../../../../db/schema";
-import {
-  couponFilterParams,
-  couponStatusLabels,
-  readCouponFilters,
-  type CouponFilters,
-} from "../../../../lib/admin-coupon-filters";
-import {
-  GAME_MIN_SUBTOTAL_CENTS,
-  MAX_DISCOUNT_CENTS,
-  type Coupon,
-} from "../../../../lib/coupons";
-import {
-  pagination,
-  queryValue,
-  type PaginationParams,
-} from "../../../../src/features/leads/pagination";
+import { couponFilterParams, couponStatusLabels, readCouponFilters, type CouponFilters } from "../../../../lib/admin-coupon-filters";
+import { GAME_MIN_SUBTOTAL_CENTS, MAX_DISCOUNT_CENTS, type Coupon } from "../../../../lib/coupons";
+import { pagination, queryValue, type PaginationParams } from "../../../../src/features/leads/pagination";
 import { NativeSubmitButton } from "../../../components/PendingButton";
-import { EmptyState, formatBrl, formatDateTime, PageHeader } from "../_components";
+import { formatBrl, formatDateTime } from "../_components";
 import { Pagination } from "../Pagination";
-import { CloseCouponDetailsButton, CouponForm } from "./CouponForm";
+import { CouponForm } from "./CouponForm";
+import { CouponDialog, CloseCouponDialogButton } from "./CouponDialog";
 
 export const dynamic = "force-dynamic";
 
 const pathname = "/admin/descontos";
-const inputClass =
-  "mt-1.5 h-11 w-full min-w-0 rounded-lg border border-[#0b2447]/20 bg-white px-3 text-sm font-normal text-[#193244] focus-visible:outline-2 focus-visible:outline-[#936b25]";
-const primaryButton =
-  "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[#0b2447] px-4 text-sm font-semibold text-white hover:bg-[#193d63] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#936b25] disabled:opacity-60";
-const summaryClass =
-  "flex min-h-11 w-fit cursor-pointer list-none items-center gap-2 rounded-lg px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#936b25] [&::-webkit-details-marker]:hidden";
-const chevronClass = "shrink-0 group-open:rotate-180";
+const sources = [
+  { value: "", label: "Todos os cupons" },
+  { value: "admin", label: "Manuais" },
+  { value: "game", label: "Do jogo" },
+] as const;
 
 type CouponStatus = keyof typeof couponStatusLabels;
 const statusClass: Record<CouponStatus, string> = {
-  active: "bg-emerald-50 text-emerald-800",
-  scheduled: "bg-sky-50 text-sky-800",
-  exhausted: "bg-amber-50 text-amber-900",
-  expired: "bg-stone-100 text-stone-700",
-  inactive: "bg-stone-100 text-stone-700",
+  active: "bg-[#e3f2e9] text-[#226147]",
+  scheduled: "bg-[#e6eef9] text-[#345888]",
+  exhausted: "bg-[#fff1d4] text-[#785416]",
+  expired: "bg-[#f1eae7] text-[#75564d]",
+  inactive: "bg-[#edf0ee] text-[#536164]",
 };
+const fieldClass = "h-11 w-full min-w-0 rounded-xl border border-[#d8dcd8] bg-white text-sm text-[#193244] focus-visible:outline-2 focus-visible:outline-[#ad4b32]";
+const linkClass = "rounded text-sm font-semibold text-[#8f412e] underline underline-offset-4 focus-visible:outline-2";
+const dangerClass = "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#9b3e32] px-4 py-2 text-sm font-semibold text-white hover:bg-[#802e24] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-60";
 
 function FilterFields({ filters }: { filters: CouponFilters }) {
   return Array.from(couponFilterParams(filters), ([name, value]) => (
@@ -50,101 +39,73 @@ function FilterFields({ filters }: { filters: CouponFilters }) {
   ));
 }
 
-function CouponCard({ coupon, status, filters }: {
+function couponsHref(filters: CouponFilters) {
+  const query = couponFilterParams(filters).toString();
+  return query ? `${pathname}?${query}#cupons` : `${pathname}#cupons`;
+}
+
+function CouponRow({ coupon, status, filters }: {
   coupon: Coupon;
   status: CouponStatus;
   filters: CouponFilters;
 }) {
-  const isGame = coupon.source === "game";
-  const minimum = isGame
-    ? Math.max(coupon.minSubtotalCents, GAME_MIN_SUBTOTAL_CENTS)
-    : coupon.minSubtotalCents;
+  const game = coupon.source === "game";
+  const minimum = Math.max(coupon.minSubtotalCents, game ? GAME_MIN_SUBTOTAL_CENTS : 0);
   const cap = Math.min(MAX_DISCOUNT_CENTS, coupon.maxDiscountCents ?? MAX_DISCOUNT_CENTS);
+  const amount = coupon.kind === "percent" ? `${coupon.value}%` : formatBrl(coupon.value);
 
   return (
-    <article className="px-4 py-4 sm:px-6">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h3 className="font-mono text-sm font-bold break-all">{coupon.code}</h3>
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1.5">
-            <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${statusClass[status]}`}>
-              {couponStatusLabels[status]}
-            </span>
-            <span className="text-xs text-[#647087]">{isGame ? "Jogo / API" : "Manual"}</span>
-          </div>
-        </div>
-        <p className="shrink-0 text-lg font-bold text-[#735318]">
-          {coupon.kind === "percent" ? `${coupon.value}%` : formatBrl(coupon.value)}
-        </p>
+    <article className="grid grid-cols-[4.75rem_minmax(0,1fr)] overflow-hidden rounded-2xl border border-[#dce0db] bg-white sm:grid-cols-[7.5rem_minmax(0,1fr)] md:grid-cols-[8rem_minmax(0,1fr)_minmax(11rem,.68fr)_7rem]">
+      <div className={`relative row-span-3 flex flex-col items-center justify-center gap-1.5 border-r border-dashed border-current/25 px-2 py-4 text-center md:row-span-1 ${game ? "bg-[#e1ece9] text-[#285247]" : "bg-[#f6e6da] text-[#843e29]"}`}>
+        <span className={`max-w-full font-semibold leading-tight tracking-tight tabular-nums [overflow-wrap:anywhere] ${coupon.kind === "percent" ? "text-xl sm:text-2xl" : "text-base sm:text-lg"}`}>{amount}</span>
+        <span className="sr-only text-[10px] font-semibold sm:not-sr-only">de desconto</span>
       </div>
-
-      <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 rounded-xl bg-[#f8f7f3] p-3 text-xs sm:grid-cols-[1fr_1.5fr_1fr_1fr] sm:p-4">
-        <div>
-          <dt className="font-semibold">Usos</dt>
-          <dd className="mt-1 leading-5 text-[#526476]">
-            {coupon.maxUses === null
-              ? `${coupon.allocatedUses} · sem limite`
-              : `${coupon.allocatedUses} / ${coupon.maxUses} usos`}
-          </dd>
+      <div className="min-w-0 px-3 pt-4 sm:px-5 md:self-center md:py-4">
+        <h3 className="font-mono text-sm font-bold tracking-tight break-all sm:text-base">{coupon.code}</h3>
+        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+          <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-xs font-semibold ${statusClass[status]}`}>
+            <span className="size-1.5 rounded-full bg-current" aria-hidden />{couponStatusLabels[status]}
+          </span>
+          <span className="text-xs text-[#53646d]">{game ? "Jogo / API" : "Manual"}</span>
         </div>
-        <div>
-          <dt className="font-semibold">Validade (Brasília)</dt>
-          <dd className="mt-1 leading-5 text-[#526476]">
-            {coupon.startsAt && (
-              <span className="block">A partir de {formatDateTime(coupon.startsAt)}</span>
-            )}
-            {coupon.expiresAt ? `Até ${formatDateTime(coupon.expiresAt)}` : "Sem expiração"}
-          </dd>
-        </div>
-        <div>
-          <dt className="font-semibold">Compra mínima</dt>
-          <dd className="mt-1 leading-5 text-[#526476]">
-            {minimum > 0 ? formatBrl(minimum) : "Sem mínimo"}
-          </dd>
-        </div>
-        <div>
-          <dt className="font-semibold">Teto por pedido</dt>
-          <dd className="mt-1 leading-5 text-[#526476]">{formatBrl(cap)}</dd>
-        </div>
-      </dl>
-
-      <div className="mt-2 flex flex-wrap items-start gap-x-2">
-        {!isGame && (
-          <details className="group open:w-full">
-            <summary className={`${summaryClass} text-[#0b2447] hover:bg-[#eef1f5]`}>
-              Editar cupom <ChevronDown size={16} className={chevronClass} aria-hidden />
-            </summary>
-            <div className="mt-1 max-w-3xl rounded-xl border border-[#0b2447]/10 p-3 sm:p-5">
-              <CouponForm coupon={coupon} filters={filters} />
-            </div>
-          </details>
+        {(minimum > 0 || cap < MAX_DISCOUNT_CENTS) && (
+          <p className="mt-2 flex flex-wrap gap-x-3 text-xs leading-5 text-[#53646d]">
+            {minimum > 0 && <span>Compra mínima de {formatBrl(minimum)}</span>}
+            {cap < MAX_DISCOUNT_CENTS && <span>Teto de {formatBrl(cap)}</span>}
+          </p>
         )}
-        <details className="group open:w-full">
-          <summary className={`${summaryClass} text-red-800 hover:bg-red-50`}>
-            Excluir cupom <ChevronDown size={16} className={chevronClass} aria-hidden />
-          </summary>
-          <form
-            action="/api/admin/coupons"
-            method="post"
-            className="mt-1 max-w-3xl rounded-xl border border-red-200 bg-red-50 p-4"
-          >
+      </div>
+      <div className="space-y-1 px-3 pt-2 text-xs leading-5 text-[#53646d] sm:px-5 md:self-center md:px-2 md:py-4">
+        <p className="flex items-center gap-2"><Users size={14} aria-hidden className="shrink-0" />
+          {coupon.maxUses === null
+            ? `${coupon.allocatedUses} ${coupon.allocatedUses === 1 ? "uso" : "usos"} · sem limite`
+            : `${coupon.allocatedUses} / ${coupon.maxUses} ${coupon.maxUses === 1 ? "uso" : "usos"}`}
+        </p>
+        <div className="flex items-start gap-2"><CalendarDays size={14} aria-hidden className="mt-0.5 shrink-0" />
+          <p>
+            {coupon.startsAt && <span className="block">Início em {formatDateTime(coupon.startsAt)}</span>}
+            {coupon.expiresAt ? `Até ${formatDateTime(coupon.expiresAt)}` : "Sem expiração"}
+          </p>
+        </div>
+      </div>
+      <div className="flex items-center gap-1 px-2 pb-1 sm:px-4 md:justify-end md:py-3 md:pl-0">
+        {!game && (
+          <CouponDialog kind="edit" title="Editar cupom" subtitle={coupon.code}>
+            <CouponForm coupon={coupon} filters={filters} />
+          </CouponDialog>
+        )}
+        <CouponDialog kind="delete" title="Excluir cupom" subtitle={coupon.code}>
+          <form action="/api/admin/coupons" method="post" className="space-y-5">
             <input type="hidden" name="action" value="delete" />
             <input type="hidden" name="id" value={coupon.id} />
             <FilterFields filters={filters} />
-            <p className="text-sm leading-6 text-red-900">
-              O código ficará indisponível para novas compras. Pedidos já iniciados mantêm o desconto.
-            </p>
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <NativeSubmitButton
-                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-red-800 px-4 py-2 text-left text-sm font-semibold break-all text-white hover:bg-red-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-800 disabled:opacity-60"
-                pendingLabel="Excluindo…"
-              >
-                Confirmar exclusão de {coupon.code}
-              </NativeSubmitButton>
-              <CloseCouponDetailsButton />
+            <p className="text-sm leading-6 text-[#52646d]">A exclusão impede novas compras com este código. Pedidos já iniciados mantêm o desconto.</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <CloseCouponDialogButton>Cancelar</CloseCouponDialogButton>
+              <NativeSubmitButton className={dangerClass} aria-label={`Confirmar exclusão de ${coupon.code}`} pendingLabel="Excluindo…">Confirmar exclusão</NativeSubmitButton>
             </div>
           </form>
-        </details>
+        </CouponDialog>
       </div>
     </article>
   );
@@ -191,169 +152,80 @@ export default async function DiscountsPage({
   const createdOutsideList = created && !rows.some(({ coupon }) => coupon.code === created);
 
   return (
-    <div className="mx-auto max-w-5xl">
-      <PageHeader
-        eyebrow="Loja"
-        title="Descontos"
-        description="Gerencie cupons da loja e recompensas do jogo. Cada pedido aceita um cupom, aplicado somente ao subtotal dos produtos."
-      />
+    <div className="mx-auto max-w-6xl text-[#193244]">
+      <header className="mb-5 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5">
+        <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Descontos</h1>
+        <CouponDialog kind="create" title="Novo cupom" subtitle={`Desconto de até ${formatBrl(MAX_DISCOUNT_CENTS)} nos produtos do pedido. O frete é calculado à parte.`}>
+          <CouponForm filters={currentFilters} />
+        </CouponDialog>
+        <p className="col-span-2 text-sm leading-6 text-[#53646d]">
+          Um cupom por pedido, com até {formatBrl(MAX_DISCOUNT_CENTS)} de desconto nos produtos.
+        </p>
+      </header>
 
-      <div className="mb-5 space-y-2">
-        <details className="group rounded-2xl border border-[#0b2447]/10 bg-white p-2.5 sm:px-4">
-          <summary className={`${summaryClass} bg-[#0b2447] text-white hover:bg-[#193d63]`}>
-            <Plus size={17} aria-hidden />
-            <span>Novo cupom</span>
-            <ChevronDown size={16} className={chevronClass} aria-hidden />
-          </summary>
-          <div className="max-w-3xl px-2 pt-4 pb-2 sm:px-0">
-            <p className="mb-4 text-sm leading-6 text-[#526476]">
-              O desconto da loja é limitado a {formatBrl(MAX_DISCOUNT_CENTS)} por pedido.
-            </p>
-            <CouponForm filters={currentFilters} />
-          </div>
-        </details>
+      <section id="cupons" aria-label="Cupons cadastrados" className="scroll-mt-20 lg:scroll-mt-5">
+        {message && <p role="status" className="mb-4 rounded-xl bg-[#e1efe5] px-4 py-3 text-sm text-[#285b40]">
+          {message} {createdOutsideList && <Link href={couponsHref({ ...currentFilters, q: created, source: "", status: "", page: 1 })} className="font-semibold underline underline-offset-4">Localizar cupom</Link>}
+        </p>}
+        {error && <p role="alert" className="mb-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-900">{error}</p>}
 
-        <details className="group rounded-xl border border-[#0b2447]/10 bg-[#f8f7f3] px-2 sm:px-3">
-          <summary className={`${summaryClass} text-[#193244] hover:bg-white`}>
-            Recompensas do jogo <ChevronDown size={16} className={chevronClass} aria-hidden />
-          </summary>
-          <div className="px-3 pt-1 pb-3">
-            <div className="max-w-2xl space-y-2 text-sm leading-6 text-[#526476]">
-              <p>
-                Os cupons do jogo têm validade de 30 minutos, servem para um pedido e exigem
-                {` ${formatBrl(GAME_MIN_SUBTOTAL_CENTS)} `}em produtos. Ao iniciar o pagamento,
-                o uso fica reservado. Quando o pagamento é aprovado, o cupom sai da lista.
-              </p>
-              <p>
-                O sorteio oferece descontos de 5%, 10%, 20% e 30%, com chances de 40%, 30%, 20%
-                e 10%, respectivamente. A emissão com percentual definido oferece 10% ou 20%.
-                Cupons expirados são removidos na próxima emissão ou pela ação abaixo.
-              </p>
-            </div>
-            <form action="/api/admin/coupons" method="post" className="mt-2">
-              <input type="hidden" name="action" value="cleanup" />
-              <FilterFields filters={currentFilters} />
-              <NativeSubmitButton
-                className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm font-semibold text-red-800 underline underline-offset-4 hover:bg-red-50 focus-visible:outline-2 focus-visible:outline-red-800 disabled:opacity-60"
-                pendingLabel="Limpando…"
-              >
-                Excluir expirados do jogo
-              </NativeSubmitButton>
-            </form>
-          </div>
-        </details>
-      </div>
-
-      <section
-        id="cupons"
-        aria-labelledby="cupons-titulo"
-        className="scroll-mt-20 rounded-2xl border border-[#0b2447]/10 bg-white lg:scroll-mt-6"
-      >
-        <div className="space-y-4 p-4 sm:p-6">
-          <div>
-            <h2 id="cupons-titulo" className="text-xl font-semibold tracking-tight">Cupons cadastrados</h2>
-            <p className="mt-1 text-sm text-[#526476]">
-              Os usos contabilizam também os pagamentos reservados.
-            </p>
-          </div>
-          {message && (
-            <p role="status" className="rounded-xl bg-emerald-50 px-4 py-3 text-sm wrap-anywhere text-emerald-900">
-              {message}
-              {createdOutsideList && (
-                <>
-                  {" "}
-                  <Link
-                    href={`${pathname}?${new URLSearchParams({ q: created })}#cupons`}
-                    className="font-semibold underline underline-offset-4"
-                  >
-                    Localizar cupom
-                  </Link>
-                </>
-              )}
-            </p>
-          )}
-          {error && (
-            <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm wrap-anywhere text-red-900">
-              {error}
-            </p>
-          )}
-          <form
-            key={`${q}:${source}:${status}`}
-            action={`${pathname}#cupons`}
-            method="get"
-            className="grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1.2fr)_minmax(8rem,.75fr)_minmax(11rem,1fr)_auto]"
-          >
-            <label className="min-w-0 text-xs font-semibold">
-              Buscar código
-              <input
-                className={inputClass}
-                name="q"
-                type="search"
-                defaultValue={q}
-                maxLength={40}
-                autoComplete="off"
-              />
+        <div className="rounded-2xl border border-[#dce0db] bg-white px-3 sm:px-5">
+          <nav aria-label="Origem dos cupons" className="flex gap-3 border-b border-[#e4e5de] sm:gap-6">
+            {sources.map(({ value, label }) => (
+              <Link
+                key={value}
+                href={couponsHref({ ...currentFilters, source: value, page: 1 })}
+                aria-current={source === value ? "page" : undefined}
+                className={`flex min-h-12 items-center border-b-2 px-1 text-sm font-semibold focus-visible:outline-2 ${source === value ? "border-[#ad4b32] text-[#923f2a]" : "border-transparent text-[#53646d] hover:text-[#193244]"}`}
+              >{label}</Link>
+            ))}
+          </nav>
+          <form key={`${q}:${source}:${status}`} action={`${pathname}#cupons`} method="get"
+            className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-3 sm:flex sm:flex-wrap sm:py-4">
+            {source && <input type="hidden" name="source" value={source} />}
+            <label className="relative col-span-2 min-w-0 sm:flex-[1_1_12rem]">
+              <span className="sr-only">Buscar código</span>
+              <Search size={17} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[#69808a]" />
+              <input className={`${fieldClass} pr-3 pl-10`} name="q" type="search" placeholder="Buscar por código" defaultValue={q} maxLength={40} autoComplete="off" />
             </label>
-            <label className="min-w-0 text-xs font-semibold">
-              Origem
-              <select name="source" defaultValue={source} className={inputClass}>
-                <option value="">Todas</option>
-                <option value="admin">Manual</option>
-                <option value="game">Jogo / API</option>
+            <label className="min-w-0">
+              <span className="sr-only">Situação</span>
+              <select name="status" defaultValue={status} className={`${fieldClass} px-3`}>
+                <option value="">Todas as situações</option>
+                {Object.entries(couponStatusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
             </label>
-            <label className="min-w-0 text-xs font-semibold">
-              Situação
-              <select name="status" defaultValue={status} className={inputClass}>
-                <option value="">Todas</option>
-                {Object.entries(couponStatusLabels).map(([value, label]) => (
-                  <option key={value} value={value}>{label}</option>
-                ))}
-              </select>
-            </label>
-            <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1">
-              <button className={primaryButton} type="submit">
-                <Search size={16} aria-hidden />
-                Filtrar
-              </button>
-              {hasFilters && (
-                <Link href={`${pathname}#cupons`} className="rounded-sm text-sm font-semibold text-[#0b2447] underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#936b25]">
-                  Limpar filtros
-                </Link>
-              )}
-            </div>
+            <button type="submit" className="min-h-11 rounded-xl bg-[#193244] px-4 text-sm font-semibold text-white hover:bg-[#304e5e] focus-visible:outline-2 focus-visible:outline-offset-2">Filtrar</button>
+            {hasFilters && <Link href={`${pathname}#cupons`} className={`${linkClass} col-span-2 py-1 sm:ml-1`}>Limpar filtros</Link>}
           </form>
-          {total > 0 && (
-            <p className="text-xs font-medium text-[#526476]">
-              {total === 1 ? "1 cupom encontrado" : `${total} cupons encontrados`}
-            </p>
-          )}
         </div>
 
+        <div className="mt-5 mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+          <h2 className="text-base font-semibold">{total === 1 ? "1 cupom" : `${total} cupons`}</h2>
+          <CouponDialog kind="game" title="Recompensas do jogo">
+            <div className="space-y-4 text-sm leading-6 text-[#52646d]">
+              <p>Cada recompensa vale por 30 minutos e pode ser usada em um pedido a partir de {formatBrl(GAME_MIN_SUBTOTAL_CENTS)} em produtos.</p>
+              <p>O sorteio oferece descontos de 5%, 10%, 20% e 30%, com chances de 40%, 30%, 20% e 10%, respectivamente. Na emissão com percentual definido, as opções são 10% e 20%.</p>
+              <p>O pagamento reserva o uso do cupom. Após a aprovação, o código sai da lista. A próxima emissão também remove os cupons expirados.</p>
+              <form action="/api/admin/coupons" method="post" className="border-t border-[#dce0db] pt-4">
+                <input type="hidden" name="action" value="cleanup" />
+                <FilterFields filters={currentFilters} />
+                <NativeSubmitButton className={dangerClass} pendingLabel="Limpando…">Excluir expirados do jogo</NativeSubmitButton>
+              </form>
+            </div>
+          </CouponDialog>
+        </div>
         {rows.length ? (
-          <div className="divide-y divide-[#0b2447]/10 border-t border-[#0b2447]/10">
-            {rows.map(({ coupon, status }) => (
-              <CouponCard key={coupon.id} coupon={coupon} status={status} filters={currentFilters} />
-            ))}
-          </div>
+          <div className="space-y-2.5">{rows.map(({ coupon, status }) => <CouponRow key={coupon.id} coupon={coupon} status={status} filters={currentFilters} />)}</div>
         ) : (
-          <div className="px-4 pb-4 sm:px-6 sm:pb-6">
-            <EmptyState
-              title={hasFilters ? "Nenhum cupom corresponde aos filtros" : "Nenhum cupom cadastrado"}
-              description={hasFilters ? "Altere ou limpe os filtros para continuar a busca." : "Use Novo cupom para criar o primeiro desconto da loja."}
-            />
+          <div className="grid justify-items-center rounded-2xl border border-dashed border-[#c9cdc5] bg-[#f9f8f4] px-5 py-10 text-center">
+            {hasFilters ? <Search size={28} className="mb-3 text-[#687c80]" aria-hidden /> : <Ticket size={32} className="mb-3 text-[#ad4b32]" aria-hidden />}
+            <p className="font-semibold">{hasFilters ? "Nenhum cupom corresponde aos filtros" : "Nenhum cupom cadastrado"}</p>
+            <p className="mt-1 text-sm text-[#53646d]">{hasFilters ? "Experimente outro código, situação ou origem." : "Use Novo cupom para oferecer seu primeiro desconto."}</p>
           </div>
         )}
-
-        {pages.pageCount > 1 && (
-          <Pagination
-            data={pages}
-            pathname={pathname}
-            params={Object.fromEntries(couponFilterParams(currentFilters))}
-            pageKey="page"
-            label="cupons"
-          />
-        )}
+        {total > 0 && <p className="mt-3 text-xs leading-5 text-[#53646d]">Os usos incluem reservas de pagamento. Datas e horários de Brasília.</p>}
+        {pages.pageCount > 1 && <Pagination data={pages} pathname={pathname} params={Object.fromEntries(couponFilterParams(currentFilters))} pageKey="page" label="cupons" />}
       </section>
     </div>
   );

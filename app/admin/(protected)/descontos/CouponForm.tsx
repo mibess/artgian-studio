@@ -6,35 +6,19 @@ import {
   type CouponFilters,
 } from "../../../../lib/admin-coupon-filters";
 import type { Coupon } from "../../../../lib/coupons";
+import { ChevronDown } from "lucide-react";
+import { CloseCouponDialogButton } from "./CouponDialog";
 
 const couponEndpoint = "/api/admin/coupons";
 const inputClass =
-  "mt-1.5 h-11 w-full min-w-0 rounded-lg border border-[#0b2447]/20 bg-[#f8f7f3] px-3 text-sm focus-visible:outline-2 focus-visible:outline-[#936b25]";
-const labelClass = "block text-sm font-medium";
-const helpClass = "mt-1.5 text-xs leading-5 text-[#647087]";
-const sectionClass = "min-w-0 border-t border-[#0b2447]/10 pt-4";
-const radioClass = "size-4 shrink-0 accent-[#0b2447]";
+  "mt-1.5 h-11 w-full min-w-0 rounded-lg border border-[#cbd1cf] bg-white px-3 text-base text-[#193244] placeholder:text-[#687a83] focus-visible:outline-2 focus-visible:outline-[#aa492f] sm:text-sm";
+const labelClass = "block text-sm font-semibold text-[#364e5b]";
+const helpClass = "mt-1.5 text-xs leading-5 text-[#5e6f77]";
+const radioClass = "size-4 shrink-0 accent-[#aa492f]";
 
 function localInput(iso: string | null) {
   if (!iso) return "";
   return new Date(Date.parse(iso) - 3 * 60 * 60_000).toISOString().slice(0, 16);
-}
-
-export function CloseCouponDetailsButton() {
-  return (
-    <button
-      type="button"
-      className="min-h-11 rounded-lg px-4 text-sm font-semibold text-[#193244] hover:bg-[#0b2447]/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#936b25]"
-      onClick={(event) => {
-        const details = event.currentTarget.closest("details");
-        if (!details) return;
-        details.open = false;
-        details.querySelector("summary")?.focus();
-      }}
-    >
-      Fechar
-    </button>
-  );
 }
 
 export function CouponForm({
@@ -102,12 +86,12 @@ export function CouponForm({
       ))}
 
       <fieldset className="min-w-0">
-        <legend className="text-base font-semibold">Desconto</legend>
-        <div className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          <div className="min-w-0 sm:col-span-2 lg:col-span-1">
+        <legend className="text-base font-semibold">Código e desconto</legend>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <div className="min-w-0 sm:col-span-2">
             <label className={labelClass} htmlFor={`${id}-code`}>Código</label>
             <input
-              className={`${inputClass} uppercase read-only:text-[#647087]`}
+              className={`${inputClass} font-mono uppercase read-only:bg-[#f4f4ef] read-only:text-[#647087]`}
               id={`${id}-code`}
               name="code"
               required
@@ -166,9 +150,9 @@ export function CouponForm({
         </div>
       </fieldset>
 
-      <fieldset className={sectionClass}>
-        <legend className="pr-3 text-base font-semibold">Uso e condições</legend>
-        <div className="grid gap-4 sm:grid-cols-2">
+      <fieldset className="min-w-0 rounded-xl border border-[#dedfd7] bg-[#f8f7f2] px-4 pb-4 sm:px-5">
+        <legend className="px-1.5 text-base font-semibold">Uso e condições</legend>
+        <div className="mt-1 grid gap-x-4 gap-y-3 sm:grid-cols-2">
           <fieldset className="min-w-0">
             <legend className={labelClass}>Número de usos</legend>
             <div className="mt-1.5 flex flex-wrap gap-x-5">
@@ -249,9 +233,12 @@ export function CouponForm({
         </div>
       </fieldset>
 
-      <fieldset className={sectionClass}>
-        <legend className="pr-3 text-base font-semibold">Validade</legend>
-        <p className="text-xs leading-5 text-[#647087]">Horário de Brasília.</p>
+      <details open={Boolean(coupon?.startsAt || coupon?.expiresAt)} className="group/validity rounded-xl border border-[#dedfd7] px-4 open:pb-4">
+        <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded text-sm font-semibold focus-visible:outline-2 focus-visible:outline-[#aa492f] [&::-webkit-details-marker]:hidden">
+          Datas de validade
+          <ChevronDown size={16} aria-hidden="true" className="group-open/validity:rotate-180" />
+        </summary>
+        <p className="text-xs leading-5 text-[#5e6f77]">Horário de Brasília.</p>
         <div className="mt-3 grid gap-4 sm:grid-cols-2">
           <div className="min-w-0">
             <label className={labelClass} htmlFor={`${id}-start`}>Início</label>
@@ -278,28 +265,28 @@ export function CouponForm({
             <p className={helpClass} id={`${id}-end-help`}>Vazio para manter sem expiração.</p>
           </div>
         </div>
-        <label className="mt-2 inline-flex min-h-11 items-center gap-2 text-sm font-medium">
-          <input type="checkbox" name="active" defaultChecked={coupon?.active ?? true} className={radioClass} />
-          Ativo
-        </label>
-      </fieldset>
+      </details>
+      <label className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold">
+        <input type="checkbox" name="active" defaultChecked={coupon?.active ?? true} className={radioClass} />
+        Ativo
+      </label>
 
       {error && (
         <p ref={errorRef} role="alert" tabIndex={-1} className="rounded-xl bg-red-50 p-3 text-sm text-red-900">
           {error}
         </p>
       )}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="sticky -bottom-5 -mx-5 -mb-5 flex flex-wrap items-center justify-end gap-2 border-t border-[#dedfd7] bg-white px-5 pt-3 pb-[max(.75rem,env(safe-area-inset-bottom))] sm:-mx-7 sm:px-7">
+        <CloseCouponDialogButton />
         <button
           type="submit"
           disabled={pending}
           aria-busy={pending}
-          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[#0b2447] px-4 text-sm font-semibold text-white hover:bg-[#193d63] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#936b25] disabled:opacity-60"
+          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[#aa492f] px-5 text-sm font-semibold text-white hover:bg-[#8e3b26] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#aa492f] disabled:opacity-60"
         >
           {pending && <span className="ui-spinner" aria-hidden="true" />}
           {pending ? "Salvando…" : coupon ? "Salvar alterações" : "Criar cupom"}
         </button>
-        <CloseCouponDetailsButton />
       </div>
     </form>
   );
