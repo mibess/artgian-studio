@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { mkdir, unlink } from "node:fs/promises";
 import path from "node:path";
@@ -7,6 +7,8 @@ const testDir = path.join(process.cwd(), ".test-tmp");
 const databasePath = path.join(testDir, `artgian-ai-test-${process.pid}.db`);
 
 describe("rascunhos assistidos pela OpenAI", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   beforeAll(async () => {
     await mkdir(testDir, { recursive: true });
     process.env.DATABASE_URL = `file:${databasePath}`;
@@ -21,6 +23,7 @@ describe("rascunhos assistidos pela OpenAI", () => {
   });
 
   it("aprimora uma única vez e mantém a mensagem como rascunho", async () => {
+    vi.stubEnv("AI_REPLY_GENERATION_ENABLED", "true");
     const [
       { processInboundMessage },
       { enhanceReplyDraftWithAi },
@@ -79,4 +82,21 @@ describe("rascunhos assistidos pela OpenAI", () => {
       .where(eq(timelineEvents.leadId, inbound.leadId));
     expect(events.some((event) => event.type === "ai_draft")).toBe(true);
   });
+
+  it.each([undefined, "false"])(
+    "bloqueia geração manual e automática sem consumir IA quando a opção é %s",
+    async (enabled) => {
+      vi.stubEnv("AI_REPLY_GENERATION_ENABLED", enabled);
+      const { createReplyDraftForLead, enhanceReplyDraftWithAi } = await import(
+        "../src/features/conversations/replies"
+      );
+      const generateDecision = vi.fn();
+      expect(await createReplyDraftForLead("lead-pausado")).toEqual({ status: "paused" });
+      expect(await enhanceReplyDraftWithAi(
+        { leadId: "lead-pausado", messageId: "rascunho-pausado" },
+        { generateDecision },
+      )).toEqual({ status: "paused" });
+      expect(generateDecision).not.toHaveBeenCalled();
+    },
+  );
 });
