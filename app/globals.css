@@ -26,6 +26,10 @@ body {
   text-rendering: optimizeLegibility;
 }
 
+body:has([data-recess-notice]:modal) {
+  overflow: hidden;
+}
+
 @media (width < 48rem) {
   body:has([data-floating-whatsapp]) [data-cookie-consent-panel] {
     bottom: calc(5.25rem + env(safe-area-inset-bottom));

@@ -19,7 +19,7 @@ import {
 export default function StoreAnalytics() {
   const pathname = usePathname();
   const catalog = useProductCatalog();
-  const consent = useSyncExternalStore(subscribeAnalyticsConsent, readAnalyticsConsent, () => null);
+  const consent = useSyncExternalStore(subscribeAnalyticsConsent, readAnalyticsConsent, () => undefined);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const publicPage = Boolean(analyticsPage(pathname, catalog));
 
@@ -38,7 +38,7 @@ export default function StoreAnalytics() {
     return () => document.removeEventListener("click", onClick);
   }, [consent, publicPage]);
 
-  if (!GA_MEASUREMENT_ID || !publicPage) return null;
+  if (!GA_MEASUREMENT_ID || !publicPage || consent === undefined) return null;
 
   function choose(accepted: boolean) {
     saveAnalyticsConsent(accepted ? "accepted" : "rejected");

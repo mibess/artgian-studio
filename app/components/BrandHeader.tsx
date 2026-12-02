@@ -4,6 +4,7 @@ import StoreHeaderActions from "./StoreHeaderActions";
 import MobileMenu, { type MenuLink } from "./MobileMenu";
 import HeaderSearch, { HeaderSearchFallback } from "./HeaderSearch";
 import HeaderLogo from "./HeaderLogo";
+import RecessNotice from "./RecessNotice";
 import { PenLine, ReceiptText, Store, type LucideIcon } from "lucide-react";
 import { headerButtonInteraction } from "./header-styles";
 
@@ -82,6 +83,7 @@ export default function BrandHeader({ fixed = false }: BrandHeaderProps) {
           <MobileMenu links={menuLinks} />
         </div>
       </div>
+      <RecessNotice />
     </header>
   );
 }

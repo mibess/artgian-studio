@@ -4,6 +4,7 @@ import { defineConfig } from "@playwright/test";
 const databaseUrl =
   process.env.E2E_DATABASE_URL || `file:./data/e2e-${Date.now()}.db`;
 process.env.E2E_DATABASE_URL = databaseUrl;
+const baseURL = "http://127.0.0.1:3108";
 
 export default defineConfig({
   testDir: "./tests/e2e",
@@ -12,7 +13,15 @@ export default defineConfig({
   workers: 1,
   retries: 0,
   use: {
-    baseURL: "http://127.0.0.1:3108",
+    baseURL,
+    // Storefront flows start after the one-time notice unless a test needs a fresh visit.
+    storageState: {
+      cookies: [],
+      origins: [{
+        origin: baseURL,
+        localStorage: [{ name: "artgian:recess-notice:2026", value: "seen" }],
+      }],
+    },
     launchOptions: {
       executablePath:
         process.env.PLAYWRIGHT_CHROME_PATH ||
@@ -22,7 +31,7 @@ export default defineConfig({
   },
   webServer: {
     command: "pnpm dev --hostname 127.0.0.1 --port 3108",
-    url: "http://127.0.0.1:3108",
+    url: baseURL,
     reuseExistingServer: false,
     timeout: 120_000,
     env: {

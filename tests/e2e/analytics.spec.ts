@@ -59,3 +59,27 @@ test("an opted-in visitor never loads Google on a private page", async ({ page }
   expect(scriptRequests).toBe(0);
   expect(await analyticsEvents(page)).toEqual([]);
 });
+
+test("an existing opt-in keeps cookie preferences closed throughout hydration", async ({ page }) => {
+  await page.route("https://www.googletagmanager.com/**", (route) => route.abort());
+  await page.addInitScript(() => {
+    localStorage.setItem("artgian:analytics-consent:v1", "accepted");
+    const selector = "[data-cookie-consent-panel]";
+    new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node instanceof Element && (node.matches(selector) || node.querySelector(selector))) {
+            document.documentElement.setAttribute("data-cookie-panel-rendered", "");
+          }
+        }
+      }
+    }).observe(document, { childList: true, subtree: true });
+  });
+
+  await page.goto("/");
+  const preferences = page.getByRole("button", { name: "Preferências de cookies", exact: true });
+  await expect(preferences).toBeVisible();
+  await expect(page.locator("[data-cookie-panel-rendered]")).toHaveCount(0);
+  await preferences.click();
+  await expect(page.getByRole("complementary", { name: "Preferências de cookies" })).toBeVisible();
+});
