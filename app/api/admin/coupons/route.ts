@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne, or } from "drizzle-orm";
 import { getDb } from "../../../../db";
 import { coupons } from "../../../../db/schema";
 import { hasAdminAccess } from "../../../../lib/admin-access";
@@ -54,6 +54,7 @@ export async function POST(request: Request) {
       throw new CouponError("Não foi possível ler os dados do formulário.");
     });
     const filters = readCouponFilters({
+      tab: form.get("tab"),
       q: form.get("q"),
       source: form.get("source"),
       status: form.get("status"),
@@ -70,17 +71,29 @@ export async function POST(request: Request) {
       if (count === 1) message = "1 cupom expirado do jogo foi excluído.";
       target.searchParams.set("message", message);
     } else if (action === "delete") {
+      const id = String(form.get("id"));
       const deleted = await db
         .delete(coupons)
-        .where(eq(coupons.id, String(form.get("id"))))
+        .where(and(
+          eq(coupons.id, id),
+          or(
+            ne(coupons.kind, "shipping"),
+            and(eq(coupons.reservedCents, 0), eq(coupons.redeemedCents, 0)),
+          ),
+        ))
         .returning();
-      if (!deleted.length) throw new CouponError("Cupom não encontrado.", 404);
+      if (!deleted.length) {
+        const [existing] = await db.select({ id: coupons.id }).from(coupons).where(eq(coupons.id, id));
+        if (!existing) throw new CouponError("Cupom não encontrado.", 404);
+        throw new CouponError("Este cupom tem saldo reservado ou utilizado. Desative-o para encerrar a campanha.", 409);
+      }
       target.searchParams.set(
         "message",
         "Cupom excluído. Pedidos existentes mantêm o desconto contratado.",
       );
     } else if (action === "create" || action === "update") {
       const kind = form.get("kind");
+      const shipping = kind === "shipping";
       const parsed = adminCouponSchema.safeParse({
         code: form.get("code"),
         kind,
@@ -91,12 +104,13 @@ export async function POST(request: Request) {
         active: form.get("active") === "on",
         startsAt: date(form.get("startsAt")),
         expiresAt: date(form.get("expiresAt")),
-        maxUses:
-          form.get("reusable") === "on"
+        maxUses: shipping
+          ? null
+          : form.get("reusable") === "on"
             ? optionalInteger(form.get("maxUses"))
             : 1,
-        minSubtotalCents: cents(form.get("minSubtotal")),
-        maxDiscountCents: form.get("maxDiscount")
+        minSubtotalCents: shipping ? 0 : cents(form.get("minSubtotal")),
+        maxDiscountCents: !shipping && form.get("maxDiscount")
           ? cents(form.get("maxDiscount"))
           : null,
       });
@@ -107,7 +121,7 @@ export async function POST(request: Request) {
             "value",
             kind === "percent"
               ? "Informe um percentual inteiro de 1 a 100%."
-              : "Informe um valor fixo entre R$ 0,01 e R$ 1.000.000,00, com até duas casas decimais.",
+              : `Informe um ${shipping ? "orçamento" : "valor fixo"} entre R$ 0,01 e R$ 1.000.000,00, com até duas casas decimais.`,
           ],
           [
             "minSubtotalCents",
@@ -125,6 +139,10 @@ export async function POST(request: Request) {
         throw new CouponError([...new Set(messages)].join(" "));
       }
       const now = new Date().toISOString();
+      if (shipping) {
+        target.searchParams.set("tab", "shipping");
+        target.searchParams.delete("source");
+      }
       if (action === "create") {
         await db.insert(coupons).values({
           ...parsed.data,
@@ -153,6 +171,10 @@ export async function POST(request: Request) {
                 "Somente cupons manuais podem ser editados.",
                 403,
               );
+            if ((existing.kind === "shipping") !== shipping)
+              throw new CouponError("Crie um novo cupom para mudar entre desconto em produtos e frete.", 409);
+            if (shipping && parsed.data.value < existing.reservedCents + existing.redeemedCents)
+              throw new CouponError("O orçamento precisa cobrir os valores já reservados e utilizados.", 409);
             if (
               parsed.data.maxUses !== null &&
               parsed.data.maxUses < existing.allocatedUses

@@ -1,6 +1,30 @@
 import { loginAdmin } from "./admin-login";
 import { createClient } from "@libsql/client";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+
+test("admin creates a shared shipping budget in the shipping tab", async ({ page }) => {
+  const code = `FRETE-${Date.now()}`;
+  await loginAdmin(page);
+  await page.goto("/admin/descontos");
+  await page.getByRole("link", { name: "Cupons de frete" }).click();
+  await page.getByRole("button", { name: "Novo cupom de frete" }).click();
+  const form = page.getByRole("dialog", { name: "Novo cupom de frete" });
+  await form.getByLabel("Código", { exact: true }).fill(code);
+  await form.getByLabel("Orçamento total do cupom (R$)").fill("200");
+  await form.getByRole("button", { name: "Criar cupom" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Cupom salvo" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Cupons de frete" })).toHaveAttribute("aria-current", "page");
+  const row = page.getByRole("article").filter({ has: page.getByRole("heading", { name: code }) });
+  await expect(row).toContainText(/200,00\s*disponível/);
+  await expect(row).toContainText("Reservado");
+  await expect(row).toContainText("Utilizado");
+  await page.getByRole("link", { name: "Cupons de produtos" }).click();
+  await expect(row).toHaveCount(0);
+  await page.getByRole("link", { name: "Cupons de frete" }).click();
+  await row.getByRole("button", { name: "Excluir cupom" }).click();
+  await page.getByRole("button", { name: `Confirmar exclusão de ${code}` }).click();
+  await expect(row).toHaveCount(0);
+});
 
 test("admin creates, edits, searches and deletes a coupon", async ({
   page,
@@ -164,14 +188,9 @@ test("admin creates, edits, searches and deletes a coupon", async ({
   await expect(status).toHaveValue("");
 });
 
-test("authenticated customer applies and removes a real coupon in checkout", async ({
-  page,
-}) => {
-  await loginAdmin(page);
-  const origin = "http://127.0.0.1:3108";
-  const stamp = Date.now();
-  const email = `coupon-${stamp}@example.com`;
-  const code = `CHECKOUT-${stamp}`;
+const origin = "http://127.0.0.1:3108";
+async function loginCustomer(page: Page) {
+  const email = `coupon-${crypto.randomUUID()}@example.com`;
   const registration = await page.request.post("/api/auth/sign-up/email", {
     headers: { origin },
     data: { name: "Cliente Cupom", email, password: "CouponTest!12345" },
@@ -187,6 +206,51 @@ test("authenticated customer applies and removes a real coupon in checkout", asy
     data: { email, password: "CouponTest!12345" },
   });
   expect(login.ok()).toBe(true);
+  return client;
+}
+
+test("shipping coupon revalidates when the selected service or postal code changes", async ({ page }) => {
+  const client = await loginCustomer(page);
+  client.close();
+  await page.route("**/api/shipping/quote", route => {
+    const { postalCode } = route.request().postDataJSON();
+    const pacPrice = postalCode === "01001000" ? 1500 : 1700;
+    const options = [
+      { serviceId: "1", serviceName: "PAC", priceCents: pacPrice },
+      { serviceId: "2", serviceName: "SEDEX", priceCents: 2500 },
+    ].map(option => ({ ...option, companyName: "Correios", deliveryTimeDays: 4 }));
+    return route.fulfill({ json: { postalCode, options } });
+  });
+  await page.route("**/api/coupons/validate", route => {
+    const { code, shippingPriceCents } = route.request().postDataJSON();
+    if (!shippingPriceCents) return route.fulfill({ status: 400, json: { kind: "shipping", error: "Escolha a entrega." } });
+    if (shippingPriceCents > 2000) return route.fulfill({ status: 409, json: { kind: "shipping", error: "Saldo insuficiente para a entrega." } });
+    return route.fulfill({ json: { kind: "shipping", code, subtotalCents: 10980, discountCents: shippingPriceCents, expiresAt: null } });
+  });
+  await page.goto("/comprar?produto=organizador-arco&cor=rosa-marfim&quantidade=2");
+  await page.getByLabel("Código do cupom").fill("FRETEGRATIS1");
+  await page.getByRole("button", { name: "Aplicar cupom" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Escolha a entrega" })).toBeVisible();
+  await page.getByLabel("CEP", { exact: true }).fill("01001-000");
+  const coupon = page.getByRole("status").filter({ hasText: "Frete grátis com o cupom FRETEGRATIS1" });
+  await expect(coupon).toContainText("15,00");
+  const total = page.locator("aside").getByText("Total", { exact: true }).locator("..");
+  await expect(total).toContainText("109,80");
+  await page.getByRole("radio", { name: /SEDEX/ }).check();
+  await expect(page.getByRole("alert").filter({ hasText: "Saldo insuficiente" })).toBeVisible();
+  await expect(coupon).toHaveCount(0);
+  await expect(total).toContainText("134,80");
+  await page.getByLabel("CEP", { exact: true }).fill("01310-100");
+  await expect(coupon).toContainText("17,00");
+  await expect(total).toContainText("109,80");
+});
+
+test("authenticated customer applies and removes a real coupon in checkout", async ({
+  page,
+}) => {
+  await loginAdmin(page);
+  const client = await loginCustomer(page);
+  const code = `CHECKOUT-${Date.now()}`;
   const created = await page.request.post("/api/admin/coupons", {
     headers: { origin },
     form: {

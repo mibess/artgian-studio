@@ -1,9 +1,9 @@
 import "server-only";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import type { getDb } from "../db";
 import { coupons, orderItems, orders, paymentAttempts } from "../db/schema";
 import { canRetryPayment } from "./payment-types";
-import { calculateDiscount, CouponError, couponCodeSchema, reserveCoupon } from "./coupons";
+import { calculateDiscount, CouponError, couponCodeSchema, releaseOrderCoupon, reserveCoupon, type Coupon } from "./coupons";
 
 type Database = Awaited<ReturnType<typeof getDb>>;
 type Order = typeof orders.$inferInsert;
@@ -25,7 +25,7 @@ const itemsKey = (items: Item[]) => JSON.stringify(items.map(item => JSON.string
 export type CheckoutOrderResult =
   | { kind: "reused"; orderId: string; checkoutUrl: string }
   | { kind: "processing"; orderId: string }
-  | { kind: "created"; orderId: string; discountCents: number; couponCode?: string; expiresAt: string | null };
+  | { kind: "created"; orderId: string; discountCents: number; couponCode?: string; couponKind?: Coupon["kind"]; expiresAt: string | null };
 
 export async function retryTransaction<T>(write: () => Promise<T>): Promise<T> {
   for (let attempt = 0; ; attempt++) {
@@ -58,6 +58,7 @@ export async function createOrReuseCheckoutOrder(
   rawCouponCode?: unknown,
 ): Promise<CheckoutOrderResult> {
   if (!draft.userId) throw new Error("O pedido precisa de um cliente autenticado.");
+  const shipping = { provider: draft.shippingProvider ?? null, priceCents: draft.shippingCents };
   let couponCode: string | null = null;
   if (rawCouponCode !== undefined && rawCouponCode !== "") {
     const parsed = couponCodeSchema.safeParse(rawCouponCode);
@@ -93,6 +94,7 @@ export async function createOrReuseCheckoutOrder(
     }
     for (const candidate of candidates) {
       if ((candidate.couponCode || null) !== couponCode || purchaseKey(candidate) !== expectedPurchase) continue;
+      if (candidate.couponReleasedAt) continue;
       if (candidate.totalCents !== candidate.subtotalCents + candidate.shippingCents - candidate.discountCents) continue;
       const existingItems = await tx.select().from(orderItems).where(eq(orderItems.orderId, candidate.id));
       if (itemsKey(existingItems) !== expectedItems) continue;
@@ -103,20 +105,22 @@ export async function createOrReuseCheckoutOrder(
         if (attempt && !canRetryPayment(attempt.status)) return reuse(candidate, { kind: "reused", orderId: candidate.id, checkoutUrl: `/comprar/pagamento?pedido=${candidate.id}` });
         if (candidate.paymentExpiresAt && candidate.paymentExpiresAt <= new Date().toISOString()) {
           await tx.update(orders).set({ status: "cancelled", updatedAt: new Date().toISOString() }).where(eq(orders.id, candidate.id));
-          if (candidate.couponId && !candidate.couponRedeemedAt) await tx.update(coupons).set({ allocatedUses: sql`max(0, ${coupons.allocatedUses} - 1)` }).where(eq(coupons.id, candidate.couponId));
+          if (candidate.couponId) await releaseOrderCoupon(tx, candidate.id);
           continue;
         }
       }
+      if (candidate.checkoutMode === "redirect" && candidate.couponKind === "shipping" &&
+          candidate.paymentExpiresAt && candidate.paymentExpiresAt <= new Date().toISOString()) continue;
       if (couponCode) {
         if (!candidate.couponId) continue;
         const [coupon] = await tx.select().from(coupons).where(eq(coupons.id, candidate.couponId));
         const now = new Date().toISOString();
         if (!coupon || !coupon.active || coupon.code !== couponCode ||
           (coupon.startsAt && coupon.startsAt > now) || (coupon.expiresAt && coupon.expiresAt <= now) ||
-          coupon.kind !== candidate.couponKind || coupon.value !== candidate.couponValue) continue;
+          coupon.kind !== candidate.couponKind || (coupon.kind !== "shipping" && coupon.value !== candidate.couponValue)) continue;
         // This order already owns a reservation; maxUses must not reserve it again.
         try {
-          if (calculateDiscount(coupon, draft.subtotalCents) !== candidate.discountCents) continue;
+          if (calculateDiscount(coupon, draft.subtotalCents, shipping) !== candidate.discountCents) continue;
         } catch (error) {
           if (error instanceof CouponError) continue;
           throw error;
@@ -131,8 +135,12 @@ export async function createOrReuseCheckoutOrder(
       return reuse(candidate, { kind: "processing", orderId: candidate.id });
     }
 
-    const reservation = couponCode ? await reserveCoupon(tx, couponCode, draft.subtotalCents) : null;
+    const reservation = couponCode ? await reserveCoupon(tx, couponCode, draft.subtotalCents, shipping) : null;
     const discountCents = reservation?.discountCents ?? 0;
+    const coupon = reservation?.coupon;
+    const paymentExpiresAt = draft.checkoutMode === "embedded" || coupon?.kind === "shipping"
+      ? new Date(Math.min(Date.now() + 24 * 60 * 60 * 1000, coupon?.expiresAt ? Date.parse(coupon.expiresAt) : Infinity)).toISOString()
+      : null;
     if (draft.shippingCents === 0 && discountCents === draft.subtotalCents)
       throw new CouponError("Este cupom cobre o pedido inteiro; não é possível criar um pagamento de R$ 0,00.");
     await tx.insert(orders).values({
@@ -140,10 +148,7 @@ export async function createOrReuseCheckoutOrder(
       status: "pending",
       discountCents,
       totalCents: draft.subtotalCents + draft.shippingCents - discountCents,
-      ...(draft.checkoutMode === "embedded" ? {
-        paymentExpiresAt: new Date(Math.min(Date.now() + 24 * 60 * 60 * 1000,
-          reservation?.coupon.expiresAt ? Date.parse(reservation.coupon.expiresAt) : Infinity)).toISOString(),
-      } : {}),
+      paymentExpiresAt,
       ...(reservation ? {
         couponId: reservation.coupon.id,
         couponCode: reservation.coupon.code,
@@ -154,7 +159,7 @@ export async function createOrReuseCheckoutOrder(
     await tx.insert(orderItems).values(items);
     return {
       kind: "created", orderId: draft.id, discountCents,
-      couponCode: reservation?.coupon.code, expiresAt: reservation?.coupon.expiresAt ?? null,
+      couponCode: coupon?.code, couponKind: coupon?.kind, expiresAt: paymentExpiresAt ?? coupon?.expiresAt ?? null,
     };
   }, { behavior: "immediate" }));
 }

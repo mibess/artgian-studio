@@ -5,7 +5,7 @@ import {
   randomInt,
   timingSafeEqual,
 } from "node:crypto";
-import { and, eq, gt, isNull, lte, or, sql } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "../db";
 import {
@@ -20,6 +20,7 @@ export type CouponTransaction = Parameters<
   Parameters<Database["transaction"]>[0]
 >[0];
 export type Coupon = typeof coupons.$inferSelect;
+type ShippingQuote = { provider: string | null; priceCents: number };
 export class CouponError extends Error {
   constructor(
     message: string,
@@ -62,7 +63,7 @@ const isoDate = z.iso.datetime().nullable();
 export const adminCouponSchema = z
   .object({
     code: couponCodeSchema,
-    kind: z.enum(["percent", "fixed"]),
+    kind: z.enum(["percent", "fixed", "shipping"]),
     value: z.number().int().positive().max(100_000_000),
     active: z.boolean(),
     startsAt: isoDate,
@@ -90,9 +91,21 @@ export function calculateDiscount(
     "kind" | "value" | "minSubtotalCents" | "maxDiscountCents"
   >,
   subtotalCents: number,
+  shipping?: ShippingQuote,
 ) {
   if (!Number.isSafeInteger(subtotalCents) || subtotalCents <= 0)
     throw new CouponError("Carrinho inválido.");
+  if (coupon.kind === "shipping") {
+    if (!shipping)
+      throw new CouponError("Calcule o frete e escolha a entrega para aplicar este cupom.");
+    if (shipping.provider !== "super_frete")
+      throw new CouponError("Este cupom é válido apenas para entregas pela SuperFrete.");
+    if (!Number.isSafeInteger(shipping.priceCents) || shipping.priceCents < 0)
+      throw new CouponError("Cotação de frete inválida.");
+    if (shipping.priceCents === 0)
+      throw new CouponError("Esta entrega já tem frete grátis.");
+    return shipping.priceCents;
+  }
   if (subtotalCents < coupon.minSubtotalCents)
     throw new CouponError(
       `Este cupom exige pelo menos R$ ${(coupon.minSubtotalCents / 100).toFixed(2).replace(".", ",")} em produtos.`,
@@ -114,6 +127,7 @@ export async function quoteCoupon(
   rawCode: unknown,
   subtotalCents: number,
   now = new Date().toISOString(),
+  shipping?: ShippingQuote | (() => Promise<ShippingQuote | undefined>),
 ) {
   const parsed = couponCodeSchema.safeParse(rawCode);
   if (!parsed.success) throw new CouponError("Código de cupom inválido.");
@@ -134,6 +148,8 @@ export async function quoteCoupon(
       "Este cupom já foi usado ou está reservado em um pagamento.",
       409,
     );
+  if (typeof shipping === "function")
+    shipping = coupon.kind === "shipping" ? await shipping() : undefined;
   const discountCents = calculateDiscount(
     coupon.source === "game"
       ? {
@@ -145,7 +161,10 @@ export async function quoteCoupon(
         }
       : coupon,
     subtotalCents,
+    shipping,
   );
+  if (coupon.kind === "shipping" && discountCents > coupon.value - coupon.reservedCents - coupon.redeemedCents)
+    throw new CouponError("O saldo deste cupom não cobre o frete da entrega escolhida.", 409);
   if (discountCents <= 0)
     throw new CouponError("O cupom não gera desconto neste carrinho.");
   return { coupon, discountCents };
@@ -156,16 +175,23 @@ export async function reserveCoupon(
   tx: CouponTransaction,
   code: unknown,
   subtotalCents: number,
+  shipping?: ShippingQuote,
 ) {
   const now = new Date().toISOString();
-  const result = await quoteCoupon(tx, code, subtotalCents, now);
+  const result = await quoteCoupon(tx, code, subtotalCents, now, shipping);
+  const isShippingCoupon = result.coupon.kind === "shipping";
   const claimed = await tx
     .update(coupons)
-    .set({ allocatedUses: sql`${coupons.allocatedUses} + 1`, updatedAt: now })
+    .set({
+      allocatedUses: sql`${coupons.allocatedUses} + 1`,
+      ...(isShippingCoupon ? { reservedCents: sql`${coupons.reservedCents} + ${result.discountCents}` } : {}),
+      updatedAt: now,
+    })
     .where(
       and(
         eq(coupons.id, result.coupon.id),
         eq(coupons.active, true),
+        isShippingCoupon ? sql`${coupons.value} - ${coupons.reservedCents} - ${coupons.redeemedCents} >= ${result.discountCents}` : undefined,
         or(
           isNull(coupons.maxUses),
           sql`${coupons.allocatedUses} < ${coupons.maxUses}`,
@@ -183,6 +209,39 @@ export async function reserveCoupon(
   return result;
 }
 
+// Claim the transition on the order before changing the shared campaign. Both
+// writes run in the caller's payment/order transaction, including webhook retries.
+export async function releaseOrderCoupon(tx: CouponTransaction, orderId: string) {
+  const now = new Date().toISOString();
+  const [order] = await tx.update(orders).set({ couponReleasedAt: now }).where(and(
+    eq(orders.id, orderId), isNotNull(orders.couponId),
+    isNull(orders.couponReleasedAt), isNull(orders.couponRedeemedAt),
+  )).returning({ couponId: orders.couponId, kind: orders.couponKind, discount: orders.discountCents });
+  if (!order?.couponId) return;
+  await tx.update(coupons).set({
+    allocatedUses: sql`max(0, ${coupons.allocatedUses} - 1)`,
+    ...(order.kind === "shipping" ? { reservedCents: sql`${coupons.reservedCents} - ${order.discount}` } : {}),
+    updatedAt: now,
+  }).where(eq(coupons.id, order.couponId));
+}
+
+export async function redeemOrderCoupon(tx: CouponTransaction, orderId: string, now: string) {
+  const [order] = await tx.update(orders).set({ couponRedeemedAt: now }).where(and(
+    eq(orders.id, orderId), isNotNull(orders.couponId), isNull(orders.couponRedeemedAt),
+    or(isNull(orders.couponReleasedAt), isNull(orders.couponKind), sql`${orders.couponKind} <> 'shipping'`),
+  )).returning({ couponId: orders.couponId, kind: orders.couponKind, discount: orders.discountCents });
+  if (!order?.couponId) return;
+  if (order.kind === "shipping") {
+    await tx.update(coupons).set({
+      reservedCents: sql`${coupons.reservedCents} - ${order.discount}`,
+      redeemedCents: sql`${coupons.redeemedCents} + ${order.discount}`,
+      updatedAt: now,
+    }).where(eq(coupons.id, order.couponId));
+  } else {
+    await tx.delete(coupons).where(and(eq(coupons.id, order.couponId), eq(coupons.source, "game")));
+  }
+}
+
 export async function releaseCouponAfterSetupFailure(orderId: string) {
   const db = await getDb();
   await db.transaction(async (tx) => {
@@ -197,10 +256,7 @@ export async function releaseCouponAfterSetupFailure(orderId: string) {
       order.couponRedeemedAt
     )
       return;
-    await tx
-      .update(coupons)
-      .set({ allocatedUses: sql`max(0, ${coupons.allocatedUses} - 1)` })
-      .where(eq(coupons.id, order.couponId));
+    await releaseOrderCoupon(tx, orderId);
     await tx
       .update(orders)
       .set({ couponId: null })

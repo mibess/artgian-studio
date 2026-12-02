@@ -212,6 +212,7 @@ async function toAdminOrders(rows: OrderRow[]): Promise<AdminOrder[]> {
         subtotalCents: order.subtotalCents,
         discountCents: order.discountCents,
         couponCode: order.couponCode,
+        couponKind: order.couponKind,
         shippingCents: order.shippingCents,
         totalCents: order.totalCents,
       },

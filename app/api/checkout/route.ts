@@ -2,7 +2,7 @@ import { AddressError, getAddress, saveAddress } from "../../../lib/addresses/re
 import { addressSchema } from "../../../lib/addresses/schema";
 import { getProductCatalog } from "../../../lib/products/repository";
 import { requestOrigin } from "../../../lib/request-origin";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { getDb } from "../../../db";
 import { orders } from "../../../db/schema";
 import { createOrReuseCheckoutOrder, saveCheckoutPreference } from "../../../lib/checkout-orders";
@@ -269,6 +269,7 @@ export async function POST(request: Request) {
       orderId,
       discountCents: prepared.discountCents,
       couponCode: prepared.couponCode,
+      couponKind: prepared.couponKind,
       expiresAt: prepared.expiresAt,
       items: selections.map((selection) => ({
         productId: selection.productId,
@@ -296,7 +297,7 @@ export async function POST(request: Request) {
     if (error instanceof AddressError)
       return Response.json({ error: error.message }, { status: error.status });
     if (error instanceof CouponError)
-      return Response.json({ error: error.message }, { status: error.status });
+      return Response.json({ error: error.message, field: "couponCode" }, { status: error.status });
     if (error instanceof SyntaxError)
       return Response.json({ error: "Pedido inválido." }, { status: 400 });
     if (orderId) {
@@ -314,7 +315,7 @@ export async function POST(request: Request) {
             status: "payment_setup_failed",
             updatedAt: new Date().toISOString(),
           })
-          .where(eq(orders.id, orderId));
+          .where(and(eq(orders.id, orderId), eq(orders.status, "pending")));
       } catch {
         // Preserve the original integration error.
       }

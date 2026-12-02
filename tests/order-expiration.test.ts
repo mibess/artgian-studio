@@ -41,11 +41,25 @@ beforeAll(async () => {
   await db.insert(user).values({ id: "other", name: "Outra Pessoa", email: "outra@example.com", emailVerified: true, createdAt: new Date(), updatedAt: new Date() });
 });
 beforeEach(async () => {
+  vi.unstubAllGlobals();
   await db.delete(paymentAttempts);
   await db.delete(orders);
   await db.delete(coupons);
 });
-afterAll(async () => { vi.unstubAllEnvs(); await rm(directory, { recursive: true, force: true }); });
+afterAll(async () => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); await rm(directory, { recursive: true, force: true }); });
+
+async function shippingOrder(overrides: Partial<typeof orders.$inferInsert> = {}) {
+  await db.insert(coupons).values({
+    id: "shipping-campaign", code: "FRETEGRATIS1", source: "admin", kind: "shipping",
+    value: 20000, reservedCents: 1500, allocatedUses: 1, createdAt: now.toISOString(), updatedAt: now.toISOString(),
+  });
+  return order({
+    couponId: "shipping-campaign", couponCode: "FRETEGRATIS1", couponKind: "shipping",
+    couponValue: 20000, discountCents: 1500, totalCents: 5500, ...overrides,
+  });
+}
+
+const campaign = async () => (await db.select().from(coupons).where(eq(coupons.id, "shipping-campaign")))[0];
 
 describe("expiração de pedidos não pagos", () => {
   it("cancela o checkout cujo prazo terminou e mantém o que ainda está no prazo", async () => {
@@ -87,6 +101,74 @@ describe("expiração de pedidos não pagos", () => {
     await expireUnpaidOrders({ now });
     await expireUnpaidOrders({ now });
     expect((await db.select().from(coupons))[0].allocatedUses).toBe(1);
+  });
+
+  it("devolve apenas o frete reservado ao expirar um checkout abandonado", async () => {
+    const id = await shippingOrder();
+    expect(await expireUnpaidOrders({ now })).toBe(1);
+    expect(await expireUnpaidOrders({ now })).toBe(0);
+    expect(await status(id)).toBe("cancelled");
+    expect(await campaign()).toMatchObject({ allocatedUses: 0, reservedCents: 0, redeemedCents: 0 });
+  });
+
+  it("aguarda a confirmação do provedor antes de liberar o saldo de uma preferência incerta", async () => {
+    const id = await shippingOrder({ checkoutMode: "redirect", status: "payment_setup_failed" });
+    vi.stubEnv("MERCADO_PAGO_ACCESS_TOKEN", "test-token");
+    const fetch = vi.fn().mockRejectedValueOnce(new Error("temporarily unavailable"))
+      .mockResolvedValueOnce(Response.json({ results: [] }));
+    vi.stubGlobal("fetch", fetch);
+    expect(await expireUnpaidOrders({ now })).toBe(0);
+    expect((await campaign()).reservedCents).toBe(1500);
+    expect(await expireUnpaidOrders({ now })).toBe(1);
+    expect(await status(id)).toBe("cancelled");
+    expect(await campaign()).toMatchObject({ reservedCents: 0, redeemedCents: 0 });
+  });
+
+  it("conserva o saldo do Pix emitido até o Mercado Pago confirmar o cancelamento", async () => {
+    const id = await shippingOrder();
+    const attemptId = crypto.randomUUID();
+    await db.insert(paymentAttempts).values({
+      id: attemptId, orderId: id, method: "pix", status: "pending", providerPaymentId: "44",
+      createdAt: hoursAgo(31 * 24), updatedAt: hoursAgo(2),
+    });
+    const payment = { id: 44, external_reference: id, transaction_amount: 55, currency_id: "BRL", metadata: { attempt_id: attemptId } };
+    vi.stubEnv("MERCADO_PAGO_ACCESS_TOKEN", "test-token");
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(Response.json({ ...payment, status: "pending" }))
+      .mockResolvedValueOnce(Response.json({ ...payment, status: "cancelled" })));
+    expect(await expireUnpaidOrders({ now })).toBe(0);
+    expect((await campaign()).reservedCents).toBe(1500);
+    expect(await expireUnpaidOrders({ now })).toBe(1);
+    expect(await status(id)).toBe("cancelled");
+    expect(await campaign()).toMatchObject({ reservedCents: 0, redeemedCents: 0 });
+  });
+
+  it("conserva a reserva no redirect recusado e converte o frete uma vez quando uma tentativa é paga", async () => {
+    const id = await shippingOrder({ checkoutMode: "redirect" });
+    const payment: MercadoPagoPayment = {
+      id: 33, external_reference: id, transaction_amount: 55, currency_id: "BRL", status: "rejected",
+    };
+    expect(await applyRedirectPayment(payment)).toBe(true);
+    expect(await status(id)).toBe("pending");
+    expect((await campaign()).reservedCents).toBe(1500);
+    const approved = { ...payment, id: 34, status: "approved", transaction_details: { total_paid_amount: 60 } };
+    expect(await applyRedirectPayment(approved)).toBe(true);
+    expect(await applyRedirectPayment(approved)).toBe(true);
+    expect(await campaign()).toMatchObject({ allocatedUses: 1, reservedCents: 0, redeemedCents: 1500 });
+  });
+
+  it("confere todas as tentativas de uma preferência expirada antes de disponibilizar o saldo", async () => {
+    const id = await shippingOrder({ checkoutMode: "redirect" });
+    const payment = { external_reference: id, transaction_amount: 55, currency_id: "BRL" };
+    vi.stubEnv("MERCADO_PAGO_ACCESS_TOKEN", "test-token");
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ paging: { total: 2 }, results: [{ ...payment, id: 33, status: "rejected" }] }))
+      .mockResolvedValueOnce(Response.json({ paging: { total: 2 }, results: [{ ...payment, id: 34, status: "approved" }] }));
+    vi.stubGlobal("fetch", fetch);
+    expect(await expireUnpaidOrders({ now })).toBe(0);
+    expect(fetch.mock.calls[1][0]).toContain("&offset=1");
+    expect(await status(id)).toBe("paid");
+    expect(await campaign()).toMatchObject({ reservedCents: 0, redeemedCents: 1500 });
   });
 
   it("dá 7 dias aos pedidos do checkout antigo, que não tinham prazo", async () => {

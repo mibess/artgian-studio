@@ -91,7 +91,7 @@ export type AdminOrder = {
   itemCount: number;
   hasPersonalization: boolean;
   unread: number;
-  totals: { subtotalCents: number; discountCents: number; couponCode: string | null; shippingCents: number; totalCents: number };
+  totals: { subtotalCents: number; discountCents: number; couponCode: string | null; couponKind: string | null; shippingCents: number; totalCents: number };
   shipping: { providerName: string; company: string | null; service: string | null; deliveryDays: number | null; sandbox: boolean; superFrete: boolean };
   label: { state: "unavailable" | "missing-cpf" | "to-buy" | "bought" | "ready"; canceled: boolean; url: string | null; error: string | null; canSync: boolean };
   fulfillment: { status: FulfillmentStatus; revision: number; note: string | null; trackingCode: string | null; updatedLabel: string | null };

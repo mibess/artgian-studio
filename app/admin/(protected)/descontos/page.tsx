@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, ne, sql } from "drizzle-orm";
 import { CalendarDays, Search, Ticket, Users } from "lucide-react";
 import Link from "next/link";
 import { getDb } from "../../../../db";
@@ -15,6 +15,10 @@ import { CouponDialog, CloseCouponDialogButton } from "./CouponDialog";
 export const dynamic = "force-dynamic";
 
 const pathname = "/admin/descontos";
+const couponTabs = [
+  { value: "products", label: "Cupons de produtos", href: pathname },
+  { value: "shipping", label: "Cupons de frete", href: `${pathname}?tab=shipping` },
+] as const;
 const sources = [
   { value: "", label: "Todos os cupons" },
   { value: "admin", label: "Manuais" },
@@ -50,15 +54,18 @@ function CouponRow({ coupon, status, filters }: {
   filters: CouponFilters;
 }) {
   const game = coupon.source === "game";
+  const shipping = coupon.kind === "shipping";
+  const committed = coupon.reservedCents + coupon.redeemedCents;
   const minimum = Math.max(coupon.minSubtotalCents, game ? GAME_MIN_SUBTOTAL_CENTS : 0);
   const cap = Math.min(MAX_DISCOUNT_CENTS, coupon.maxDiscountCents ?? MAX_DISCOUNT_CENTS);
-  const amount = coupon.kind === "percent" ? `${coupon.value}%` : formatBrl(coupon.value);
+  const amount = shipping ? formatBrl(coupon.value - committed)
+    : coupon.kind === "percent" ? `${coupon.value}%` : formatBrl(coupon.value);
 
   return (
     <article className="grid grid-cols-[4.75rem_minmax(0,1fr)] overflow-hidden rounded-2xl border border-[#dce0db] bg-white sm:grid-cols-[7.5rem_minmax(0,1fr)] md:grid-cols-[8rem_minmax(0,1fr)_minmax(11rem,.68fr)_7rem]">
       <div className={`relative row-span-3 flex flex-col items-center justify-center gap-1.5 border-r border-dashed border-current/25 px-2 py-4 text-center md:row-span-1 ${game ? "bg-[#e1ece9] text-[#285247]" : "bg-[#f6e6da] text-[#843e29]"}`}>
         <span className={`max-w-full font-semibold leading-tight tracking-tight tabular-nums [overflow-wrap:anywhere] ${coupon.kind === "percent" ? "text-xl sm:text-2xl" : "text-base sm:text-lg"}`}>{amount}</span>
-        <span className="sr-only text-[10px] font-semibold sm:not-sr-only">de desconto</span>
+        <span className={shipping ? "text-[10px] font-semibold" : "sr-only text-[10px] font-semibold sm:not-sr-only"}>{shipping ? "disponível" : "de desconto"}</span>
       </div>
       <div className="min-w-0 px-3 pt-4 sm:px-5 md:self-center md:py-4">
         <h3 className="font-mono text-sm font-bold tracking-tight break-all sm:text-base">{coupon.code}</h3>
@@ -66,9 +73,14 @@ function CouponRow({ coupon, status, filters }: {
           <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-xs font-semibold ${statusClass[status]}`}>
             <span className="size-1.5 rounded-full bg-current" aria-hidden />{couponStatusLabels[status]}
           </span>
-          <span className="text-xs text-[#53646d]">{game ? "Jogo / API" : "Manual"}</span>
+          {!shipping && <span className="text-xs text-[#53646d]">{game ? "Jogo / API" : "Manual"}</span>}
         </div>
-        {(minimum > 0 || cap < MAX_DISCOUNT_CENTS) && (
+        {shipping && <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#53646d]">
+          {([["Orçamento", coupon.value], ["Reservado", coupon.reservedCents], ["Utilizado", coupon.redeemedCents]] as const).map(([label, cents]) => (
+            <div key={label}><dt>{label}</dt><dd className="font-semibold tabular-nums text-[#193244]">{formatBrl(cents)}</dd></div>
+          ))}
+        </dl>}
+        {!shipping && (minimum > 0 || cap < MAX_DISCOUNT_CENTS) && (
           <p className="mt-2 flex flex-wrap gap-x-3 text-xs leading-5 text-[#53646d]">
             {minimum > 0 && <span>Compra mínima de {formatBrl(minimum)}</span>}
             {cap < MAX_DISCOUNT_CENTS && <span>Teto de {formatBrl(cap)}</span>}
@@ -76,11 +88,11 @@ function CouponRow({ coupon, status, filters }: {
         )}
       </div>
       <div className="space-y-1 px-3 pt-2 text-xs leading-5 text-[#53646d] sm:px-5 md:self-center md:px-2 md:py-4">
-        <p className="flex items-center gap-2"><Users size={14} aria-hidden className="shrink-0" />
+        {!shipping && <p className="flex items-center gap-2"><Users size={14} aria-hidden className="shrink-0" />
           {coupon.maxUses === null
             ? `${coupon.allocatedUses} ${coupon.allocatedUses === 1 ? "uso" : "usos"} · sem limite`
             : `${coupon.allocatedUses} / ${coupon.maxUses} ${coupon.maxUses === 1 ? "uso" : "usos"}`}
-        </p>
+        </p>}
         <div className="flex items-start gap-2"><CalendarDays size={14} aria-hidden className="mt-0.5 shrink-0" />
           <p>
             {coupon.startsAt && <span className="block">Início em {formatDateTime(coupon.startsAt)}</span>}
@@ -94,7 +106,7 @@ function CouponRow({ coupon, status, filters }: {
             <CouponForm coupon={coupon} filters={filters} />
           </CouponDialog>
         )}
-        <CouponDialog kind="delete" title="Excluir cupom" subtitle={coupon.code}>
+        {(!shipping || committed === 0) && <CouponDialog kind="delete" title="Excluir cupom" subtitle={coupon.code}>
           <form action="/api/admin/coupons" method="post" className="space-y-5">
             <input type="hidden" name="action" value="delete" />
             <input type="hidden" name="id" value={coupon.id} />
@@ -105,7 +117,7 @@ function CouponRow({ coupon, status, filters }: {
               <NativeSubmitButton className={dangerClass} aria-label={`Confirmar exclusão de ${coupon.code}`} pendingLabel="Excluindo…">Confirmar exclusão</NativeSubmitButton>
             </div>
           </form>
-        </CouponDialog>
+        </CouponDialog>}
       </div>
     </article>
   );
@@ -119,16 +131,19 @@ export default async function DiscountsPage({
   const params = await searchParams;
   const filters = readCouponFilters(params);
   const { q, source, status } = filters;
+  const shipping = filters.tab === "shipping";
   const hasFilters = Boolean(q || source || status);
   const now = new Date().toISOString();
   const couponStatus = sql<CouponStatus>`case
     when ${coupons.active} = 0 then 'inactive'
     when ${coupons.expiresAt} <= ${now} then 'expired'
     when ${coupons.startsAt} > ${now} then 'scheduled'
+    when ${coupons.kind} = 'shipping' and ${coupons.value} <= ${coupons.reservedCents} + ${coupons.redeemedCents} then 'exhausted'
     when ${coupons.allocatedUses} >= ${coupons.maxUses} then 'exhausted'
     else 'active'
   end`;
   const where = and(
+    shipping ? eq(coupons.kind, "shipping") : ne(coupons.kind, "shipping"),
     q ? sql`instr(${coupons.code}, ${q}) > 0` : undefined,
     source ? eq(coupons.source, source) : undefined,
     status ? sql`(${couponStatus}) = ${status}` : undefined,
@@ -155,13 +170,28 @@ export default async function DiscountsPage({
     <div className="mx-auto max-w-6xl text-[#193244]">
       <header className="mb-5 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5">
         <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Descontos</h1>
-        <CouponDialog kind="create" title="Novo cupom" subtitle={`Desconto de até ${formatBrl(MAX_DISCOUNT_CENTS)} nos produtos do pedido. O frete é calculado à parte.`}>
+        <CouponDialog
+          key={filters.tab}
+          kind="create"
+          title={shipping ? "Novo cupom de frete" : "Novo cupom"}
+          triggerLabel={shipping ? "Novo cupom de frete" : undefined}
+          subtitle={shipping ? undefined : `Desconto de até ${formatBrl(MAX_DISCOUNT_CENTS)} nos produtos do pedido. O frete é calculado à parte.`}
+        >
           <CouponForm filters={currentFilters} />
         </CouponDialog>
         <p className="col-span-2 text-sm leading-6 text-[#53646d]">
-          Um cupom por pedido, com até {formatBrl(MAX_DISCOUNT_CENTS)} de desconto nos produtos.
+          {shipping ? "O cupom cobre o frete integral da SuperFrete quando há saldo suficiente." : `Um cupom por pedido, com até ${formatBrl(MAX_DISCOUNT_CENTS)} de desconto nos produtos.`}
         </p>
       </header>
+
+      <nav aria-label="Tipo de cupom" className="mb-4 flex gap-5 border-b border-[#dce0db]">
+        {couponTabs.map(({ value, label, href }) => (
+          <Link key={value} href={href} aria-current={filters.tab === value ? "page" : undefined}
+            className={`flex min-h-11 items-center border-b-2 px-1 text-sm font-semibold focus-visible:outline-2 ${filters.tab === value ? "border-[#ad4b32] text-[#923f2a]" : "border-transparent text-[#53646d] hover:text-[#193244]"}`}>
+            {label}
+          </Link>
+        ))}
+      </nav>
 
       <section id="cupons" aria-label="Cupons cadastrados" className="scroll-mt-20 lg:scroll-mt-5">
         {message && <p role="status" className="mb-4 rounded-xl bg-[#e1efe5] px-4 py-3 text-sm text-[#285b40]">
@@ -170,7 +200,7 @@ export default async function DiscountsPage({
         {error && <p role="alert" className="mb-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-900">{error}</p>}
 
         <div className="rounded-2xl border border-[#dce0db] bg-white px-3 sm:px-5">
-          <nav aria-label="Origem dos cupons" className="flex gap-3 border-b border-[#e4e5de] sm:gap-6">
+          {!shipping && <nav aria-label="Origem dos cupons" className="flex gap-3 border-b border-[#e4e5de] sm:gap-6">
             {sources.map(({ value, label }) => (
               <Link
                 key={value}
@@ -179,10 +209,11 @@ export default async function DiscountsPage({
                 className={`flex min-h-12 items-center border-b-2 px-1 text-sm font-semibold focus-visible:outline-2 ${source === value ? "border-[#ad4b32] text-[#923f2a]" : "border-transparent text-[#53646d] hover:text-[#193244]"}`}
               >{label}</Link>
             ))}
-          </nav>
+          </nav>}
           <form key={`${q}:${source}:${status}`} action={`${pathname}#cupons`} method="get"
             className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-3 sm:flex sm:flex-wrap sm:py-4">
             {source && <input type="hidden" name="source" value={source} />}
+            {shipping && <input type="hidden" name="tab" value="shipping" />}
             <label className="relative col-span-2 min-w-0 sm:flex-[1_1_12rem]">
               <span className="sr-only">Buscar código</span>
               <Search size={17} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[#69808a]" />
@@ -196,13 +227,13 @@ export default async function DiscountsPage({
               </select>
             </label>
             <button type="submit" className="min-h-11 rounded-xl bg-[#193244] px-4 text-sm font-semibold text-white hover:bg-[#304e5e] focus-visible:outline-2 focus-visible:outline-offset-2">Filtrar</button>
-            {hasFilters && <Link href={`${pathname}#cupons`} className={`${linkClass} col-span-2 py-1 sm:ml-1`}>Limpar filtros</Link>}
+            {hasFilters && <Link href={couponsHref({ ...filters, q: "", source: "", status: "", page: 1 })} className={`${linkClass} col-span-2 py-1 sm:ml-1`}>Limpar filtros</Link>}
           </form>
         </div>
 
         <div className="mt-5 mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
           <h2 className="text-base font-semibold">{total === 1 ? "1 cupom" : `${total} cupons`}</h2>
-          <CouponDialog kind="game" title="Recompensas do jogo">
+          {!shipping && <CouponDialog kind="game" title="Recompensas do jogo">
             <div className="space-y-4 text-sm leading-6 text-[#52646d]">
               <p>Cada recompensa vale por 30 minutos e pode ser usada em um pedido a partir de {formatBrl(GAME_MIN_SUBTOTAL_CENTS)} em produtos.</p>
               <p>O sorteio oferece descontos de 5%, 10%, 20% e 30%, com chances de 40%, 30%, 20% e 10%, respectivamente. Na emissão com percentual definido, as opções são 10% e 20%.</p>
@@ -213,18 +244,18 @@ export default async function DiscountsPage({
                 <NativeSubmitButton className={dangerClass} pendingLabel="Limpando…">Excluir expirados do jogo</NativeSubmitButton>
               </form>
             </div>
-          </CouponDialog>
+          </CouponDialog>}
         </div>
         {rows.length ? (
           <div className="space-y-2.5">{rows.map(({ coupon, status }) => <CouponRow key={coupon.id} coupon={coupon} status={status} filters={currentFilters} />)}</div>
         ) : (
           <div className="grid justify-items-center rounded-2xl border border-dashed border-[#c9cdc5] bg-[#f9f8f4] px-5 py-10 text-center">
             {hasFilters ? <Search size={28} className="mb-3 text-[#687c80]" aria-hidden /> : <Ticket size={32} className="mb-3 text-[#ad4b32]" aria-hidden />}
-            <p className="font-semibold">{hasFilters ? "Nenhum cupom corresponde aos filtros" : "Nenhum cupom cadastrado"}</p>
-            <p className="mt-1 text-sm text-[#53646d]">{hasFilters ? "Experimente outro código, situação ou origem." : "Use Novo cupom para oferecer seu primeiro desconto."}</p>
+            <p className="font-semibold">{hasFilters ? "Nenhum cupom corresponde aos filtros" : shipping ? "Nenhum cupom de frete cadastrado" : "Nenhum cupom cadastrado"}</p>
+            <p className="mt-1 text-sm text-[#53646d]">{hasFilters ? "Experimente outro código ou situação." : shipping ? "Use Novo cupom de frete para cadastrar uma campanha." : "Use Novo cupom para oferecer seu primeiro desconto."}</p>
           </div>
         )}
-        {total > 0 && <p className="mt-3 text-xs leading-5 text-[#53646d]">Os usos incluem reservas de pagamento. Datas e horários de Brasília.</p>}
+        {total > 0 && <p className="mt-3 text-xs leading-5 text-[#53646d]">{shipping ? "Valores reservados aguardam a confirmação do pagamento." : "Os usos incluem reservas de pagamento."} Datas e horários de Brasília.</p>}
         {pages.pageCount > 1 && <Pagination data={pages} pathname={pathname} params={Object.fromEntries(couponFilterParams(currentFilters))} pageKey="page" label="cupons" />}
       </section>
     </div>

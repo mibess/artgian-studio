@@ -90,6 +90,7 @@ async function mercadoPagoRequest<T>(
 export async function createCheckoutPreference(input: {
   orderId: string;
   discountCents?: number;
+  couponKind?: string | null;
   couponCode?: string;
   expiresAt?: string | null;
   items: {
@@ -114,14 +115,18 @@ export async function createCheckoutPreference(input: {
     0,
   );
   const discount = input.discountCents ?? 0;
-  if (!Number.isSafeInteger(discount) || discount < 0 || discount > subtotal)
+  const freeShipping = input.couponKind === "shipping";
+  if (!Number.isSafeInteger(discount) || discount < 0 ||
+      (freeShipping ? discount !== input.shippingCents : discount > subtotal))
     throw new Error("Desconto inválido para o pagamento.");
+  const productDiscount = freeShipping ? 0 : discount;
+  const payableShipping = freeShipping ? 0 : input.shippingCents;
   // Allocate in integer cents, splitting units when a line cannot divide evenly.
   let accumulated = 0;
   let allocated = 0;
   const pricedItems = input.items.flatMap((item) => {
     accumulated += item.unitPriceCents * item.quantity;
-    const target = Math.floor((accumulated * discount) / subtotal);
+    const target = Math.floor((accumulated * productDiscount) / subtotal);
     const lineTotal =
       item.unitPriceCents * item.quantity - (target - allocated);
     allocated = target;
@@ -140,7 +145,7 @@ export async function createCheckoutPreference(input: {
       color: "",
       personalization: null,
       quantity: 1,
-      unitPriceCents: input.shippingCents,
+      unitPriceCents: payableShipping,
     });
   const preference = await mercadoPagoRequest<MercadoPagoPreference>(
     "/checkout/preferences",
@@ -166,7 +171,7 @@ export async function createCheckoutPreference(input: {
           unit_price: item.unitPriceCents / 100,
         })),
         shipments: {
-          cost: shippingOnly ? 0 : input.shippingCents / 100,
+          cost: shippingOnly ? 0 : payableShipping / 100,
           mode: "not_specified",
         },
         payer: {
@@ -226,9 +231,9 @@ export function createPayment(body: Record<string, unknown>, idempotencyKey: str
   });
 }
 
-export function searchOrderPayments(orderId: string) {
-  return mercadoPagoRequest<{ results: MercadoPagoPayment[] }>(
-    `/v1/payments/search?external_reference=${encodeURIComponent(orderId)}&sort=date_created&criteria=desc&limit=100`,
+export function searchOrderPayments(orderId: string, offset = 0) {
+  return mercadoPagoRequest<{ results: MercadoPagoPayment[]; paging?: { total: number } }>(
+    `/v1/payments/search?external_reference=${encodeURIComponent(orderId)}&sort=date_created&criteria=desc&limit=100${offset ? `&offset=${offset}` : ""}`,
   );
 }
 

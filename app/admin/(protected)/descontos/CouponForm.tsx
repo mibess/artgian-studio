@@ -29,10 +29,12 @@ export function CouponForm({
   filters: CouponFilters;
 }) {
   const id = useId();
-  const [kind, setKind] = useState<Coupon["kind"]>(coupon?.kind ?? "percent");
+  const shipping = filters.tab === "shipping";
+  const [kind, setKind] = useState<Coupon["kind"]>(coupon?.kind ?? (shipping ? "shipping" : "percent"));
   const [values, setValues] = useState({
     percent: coupon?.kind === "percent" ? String(coupon.value) : "",
     fixed: coupon?.kind === "fixed" ? String(coupon.value / 100) : "",
+    shipping: coupon?.kind === "shipping" ? String(coupon.value / 100) : "",
   });
   const [reusable, setReusable] = useState(Boolean(coupon && coupon.maxUses !== 1));
   const [pending, setPending] = useState(false);
@@ -40,6 +42,7 @@ export function CouponForm({
   const errorRef = useRef<HTMLParagraphElement>(null);
   const allocatedUses = coupon?.allocatedUses ?? 0;
   const percent = kind === "percent";
+  const committedBudget = coupon ? (coupon.reservedCents + coupon.redeemedCents) / 100 : 0;
 
   useEffect(() => {
     if (error) errorRef.current?.focus();
@@ -86,7 +89,7 @@ export function CouponForm({
       ))}
 
       <fieldset className="min-w-0">
-        <legend className="text-base font-semibold">Código e desconto</legend>
+        <legend className="text-base font-semibold">{shipping ? "Código e orçamento" : "Código e desconto"}</legend>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           <div className="min-w-0 sm:col-span-2">
             <label className={labelClass} htmlFor={`${id}-code`}>Código</label>
@@ -99,7 +102,7 @@ export function CouponForm({
               maxLength={40}
               pattern={String.raw`[A-Za-z0-9][A-Za-z0-9_\-]{2,39}`}
               defaultValue={coupon?.code}
-              placeholder="BEMVINDO10"
+              placeholder={shipping ? "FRETEGRATIS1" : "BEMVINDO10"}
               readOnly={allocatedUses > 0}
               autoCapitalize="characters"
               spellCheck={false}
@@ -111,7 +114,7 @@ export function CouponForm({
                 : "Use de 3 a 40 letras sem acento, números, hífens ou sublinhados. Comece com letra ou número."}
             </p>
           </div>
-          <div className="min-w-0">
+          {shipping ? <input type="hidden" name="kind" value="shipping" /> : <div className="min-w-0">
             <label className={labelClass} htmlFor={`${id}-kind`}>Tipo de desconto</label>
             <select
               className={inputClass}
@@ -123,10 +126,10 @@ export function CouponForm({
               <option value="percent">Percentual</option>
               <option value="fixed">Valor fixo</option>
             </select>
-          </div>
+          </div>}
           <div className="min-w-0">
             <label className={labelClass} htmlFor={`${id}-value`}>
-              {percent ? "Percentual (%)" : "Valor fixo (R$)"}
+              {shipping ? "Orçamento total do cupom (R$)" : percent ? "Percentual (%)" : "Valor fixo (R$)"}
             </label>
             <input
               className={inputClass}
@@ -135,22 +138,24 @@ export function CouponForm({
               required
               type="number"
               inputMode={percent ? "numeric" : "decimal"}
-              min={percent ? 1 : 0.01}
+              min={percent ? 1 : Math.max(0.01, committedBudget)}
               max={percent ? 100 : 1_000_000}
               step={percent ? 1 : 0.01}
+              placeholder={shipping ? "200,00" : undefined}
               value={values[kind]}
               onChange={(event) => {
                 const value = event.currentTarget.value;
                 setValues((previous) => ({ ...previous, [kind]: value }));
               }}
-              aria-describedby={percent ? `${id}-value-help` : undefined}
+              aria-describedby={percent || shipping ? `${id}-value-help` : undefined}
             />
             {percent && <p className={helpClass} id={`${id}-value-help`}>Número inteiro de 1 a 100.</p>}
+            {shipping && <p className={helpClass} id={`${id}-value-help`}>Valor compartilhado entre todos os pedidos que usarem este cupom.</p>}
           </div>
         </div>
       </fieldset>
 
-      <fieldset className="min-w-0 rounded-xl border border-[#dedfd7] bg-[#f8f7f2] px-4 pb-4 sm:px-5">
+      {!shipping && <fieldset className="min-w-0 rounded-xl border border-[#dedfd7] bg-[#f8f7f2] px-4 pb-4 sm:px-5">
         <legend className="px-1.5 text-base font-semibold">Uso e condições</legend>
         <div className="mt-1 grid gap-x-4 gap-y-3 sm:grid-cols-2">
           <fieldset className="min-w-0">
@@ -231,7 +236,7 @@ export function CouponForm({
             />
           </div>
         </div>
-      </fieldset>
+      </fieldset>}
 
       <details open={Boolean(coupon?.startsAt || coupon?.expiresAt)} className="group/validity rounded-xl border border-[#dedfd7] px-4 open:pb-4">
         <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded text-sm font-semibold focus-visible:outline-2 focus-visible:outline-[#aa492f] [&::-webkit-details-marker]:hidden">

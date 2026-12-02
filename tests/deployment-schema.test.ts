@@ -74,6 +74,17 @@ describe("deployment database schema gate", () => {
     await expect(verifyStoreSchema(client)).rejects.toThrow("pedidos de teste");
     const testOrders = await readFile("drizzle/0025_test_orders.sql", "utf8");
     for (const sql of testOrders.split("--> statement-breakpoint")) await client.execute(sql.trim());
+    await client.execute("CREATE TABLE coupons (id TEXT PRIMARY KEY, kind TEXT, value INTEGER)");
+    await client.execute("INSERT INTO coupons VALUES ('legacy', 'percent', 10)");
+    const shippingCoupons = await readFile("drizzle/0026_shipping_coupon_budget.sql", "utf8");
+    const expectedErrors = ["reserved_cents", "redeemed_cents", "liberação da reserva"];
+    for (const [index, statement] of shippingCoupons.split("--> statement-breakpoint").entries()) {
+      await expect(verifyStoreSchema(client)).rejects.toThrow(expectedErrors[index]);
+      await client.execute(statement.trim());
+    }
+    expect((await client.execute("SELECT * FROM coupons")).rows).toEqual([
+      { id: "legacy", kind: "percent", value: 10, reserved_cents: 0, redeemed_cents: 0 },
+    ]);
     await verifyStoreSchema(client);
     await client.execute("DROP TRIGGER notify_outbox_immutable");
     await expect(verifyStoreSchema(client)).rejects.toThrow("imutabilidade");

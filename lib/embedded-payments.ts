@@ -2,9 +2,10 @@ import "server-only";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "../db";
-import { coupons, orderItems, orders, paymentAttempts } from "../db/schema";
+import { orderItems, orders, paymentAttempts } from "../db/schema";
 import { isValidCpf } from "./brazil";
 import { retryTransaction } from "./checkout-orders";
+import { redeemOrderCoupon } from "./coupons";
 import { createPayment, getPayment, getPaymentMethods, mapPaymentStatus, MercadoPagoRequestError, searchOrderPayments, type MercadoPagoPayment } from "./mercado-pago";
 import { canRetryPayment, type PaymentDetails, type PaymentMethod, type PaymentState } from "./payment-types";
 import { enqueueOrderPaid } from "./mibess-notify/outbox";
@@ -92,6 +93,7 @@ export async function applyEmbeddedPayment(payment: MercadoPagoPayment) {
     if ((settled && order.mercadoPagoPaymentId !== String(payment.id)) ||
       (latest.id !== attempt.id && payment.status !== "approved" && order.mercadoPagoPaymentId !== String(payment.id))) return true;
     const status = mapPaymentStatus(payment.status);
+    if (order.couponKind === "shipping" && order.couponReleasedAt && ["pending", "rejected", "cancelled"].includes(status)) return true;
     await tx.update(orders).set({
       // A declined attempt can be retried against the same immutable order.
       status: ["rejected", "cancelled"].includes(status) ? "pending" : status,
@@ -99,10 +101,9 @@ export async function applyEmbeddedPayment(payment: MercadoPagoPayment) {
       mercadoPagoStatusDetail: payment.status_detail ?? null, updatedAt: now,
     }).where(eq(orders.id, order.id));
     if (payment.status === "approved") await enqueueOrderPaid(tx, order, now, ({ pix: "PIX", card: "Cartão", boleto: "Boleto" })[attempt.method as PaymentMethod]);
-    if (order.couponId && payment.status === "approved") {
-      const redeemed = await tx.update(orders).set({ couponRedeemedAt: now }).where(and(eq(orders.id, order.id), isNull(orders.couponRedeemedAt))).returning({ couponId: orders.couponId });
-      if (redeemed[0]?.couponId) await tx.delete(coupons).where(and(eq(coupons.id, redeemed[0].couponId), eq(coupons.source, "game")));
-    }
+    if (order.couponId && (payment.status === "approved" ||
+      (order.couponKind === "shipping" && ["refunded", "charged_back"].includes(payment.status))))
+      await redeemOrderCoupon(tx, order.id, now);
     return true;
   }, { behavior: "immediate" }));
 }

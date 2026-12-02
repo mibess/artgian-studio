@@ -66,6 +66,25 @@ async function providerPayment(overrides: Partial<MercadoPagoPayment> = {}): Pro
 }
 
 describe("embedded checkout", () => {
+  it("charges the original items and debits reserved shipping only on the first approval", async () => {
+    const now = new Date().toISOString();
+    await db.insert(coupons).values({
+      id: "shipping", code: "FRETEGRATIS1", source: "admin", kind: "shipping", value: 20000,
+      reservedCents: 1500, allocatedUses: 1, createdAt: now, updatedAt: now,
+    });
+    await db.update(orders).set({
+      couponId: "shipping", couponKind: "shipping", couponCode: "FRETEGRATIS1", couponValue: 20000,
+      discountCents: 1500, totalCents: 10000,
+    }).where(eq(orders.id, orderId));
+    await submitPayment(orderId, "buyer", input());
+    const body = JSON.parse(creationCalls()[0][1].body);
+    expect(body).toMatchObject({ transaction_amount: 100, additional_info: { items: [{ quantity: 2, unit_price: 50 }] } });
+    expect((await db.select().from(coupons))[0]).toMatchObject({ reservedCents: 1500, redeemedCents: 0 });
+    const paid = await providerPayment({ transaction_amount: 100 });
+    await applyEmbeddedPayment(paid);
+    await applyEmbeddedPayment(paid);
+    expect((await db.select().from(coupons))[0]).toMatchObject({ reservedCents: 0, redeemedCents: 1500 });
+  });
   it("creates Pix from the stored total, preserves the code and resumes without a second charge", async () => {
     const first = await submitPayment(orderId, "buyer", input());
     expect(first.payment).toMatchObject({ method: "pix", pixCode: "pix-code", status: "pending" });

@@ -106,6 +106,7 @@ os registros anteriores e verificando a integridade antes de confirmar.
 Para atualizar da versão `0017` para `0018` (telefone do cliente), use
 `node scripts/migrate-store-with-backup.mjs --env=.env.local --contact` para ensaiar,
 acrescentando `--apply` para aplicar com backup e as mesmas verificações.
+Para habilitar os cupons de frete em um banco na versão `0025`, ensaie a migração `0026` com `node scripts/migrate-store-with-backup.mjs --shipping-coupons --env=/caminho/seguro.env` e acrescente `--apply` para aplicá-la.
 Backups ficam em `backups/*.json.aes`; as chaves ficam separadamente em
 `$HOME/.codex/backup-keys/artgian-studio/`, com permissões restritas. Preserve
 ambos em locais seguros separados. Para verificar a restauração apenas em memória:

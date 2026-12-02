@@ -139,7 +139,7 @@ export default async function PaymentResult({
               </div>
               {order.discountCents > 0 && (
                 <div className="flex justify-between gap-5 py-4">
-                  <dt className="text-[#647087]">Cupom {order.couponCode}</dt>
+                  <dt className="text-[#647087]">{order.couponKind === "shipping" ? "Cupom de frete" : "Cupom"} {order.couponCode}</dt>
                   <dd className="font-semibold text-emerald-800">
                     −{formatBrl(order.discountCents)}
                   </dd>

@@ -58,10 +58,14 @@ export default function CheckoutForm({
   const [couponCode, setCouponCode] = useState("");
   const [coupon, setCoupon] = useState<{
     code: string;
+    kind: "percent" | "fixed" | "shipping";
+    shippingKey: string | null;
     discountCents: number;
     subtotalCents: number;
     expiresAt: string | null;
   } | null>(null);
+  const [shippingCoupon, setShippingCoupon] = useState(false);
+  const lastCouponShippingKey = useRef<string | null>(null);
   const [couponError, setCouponError] = useState("");
   const [applyingCoupon, setApplyingCoupon] = useState(false);
   const [error, setError] = useState("");
@@ -83,32 +87,35 @@ export default function CheckoutForm({
   const [saveNewAddress, setSaveNewAddress] = useState(addresses.length < 20);
   const postalCode = address.postalCode;
   const [quotedPostalCode, setQuotedPostalCode] = useState("");
+  const [quotedItemsKey, setQuotedItemsKey] = useState("");
   const [shippingOptions, setShippingOptions] = useState<ShippingOption[]>([]);
   const [quotedPreparationDays, setQuotedPreparationDays] = useState<number | null>(null);
   const [selectedServiceId, setSelectedServiceId] = useState("");
 
-  const selectedShipping = shippingOptions.find(
-    (option) => option.serviceId === selectedServiceId,
-  );
-  const appliedCoupon = coupon?.subtotalCents === subtotalCents ? coupon : null;
+  const quoteItemsKey = JSON.stringify(items);
+  const currentQuote = quotedItemsKey === quoteItemsKey && quotedPostalCode === onlyPostalCodeDigits(postalCode);
+  const selectedShipping = currentQuote ? shippingOptions.find(option => option.serviceId === selectedServiceId) : undefined;
+  const shippingKey = selectedShipping
+    ? JSON.stringify([quotedPostalCode, quoteItemsKey, selectedServiceId, selectedShipping.priceCents])
+    : null;
+  const appliedCoupon = coupon?.subtotalCents === subtotalCents &&
+    (coupon.kind !== "shipping" || (shippingKey && coupon.shippingKey === shippingKey)) ? coupon : null;
   const totalCents =
     subtotalCents -
     (appliedCoupon?.discountCents ?? 0) +
     (selectedShipping?.priceCents ?? 0);
 
-  const quoteItemsKey = JSON.stringify(items);
-  const quoteAddress = useEffectEvent(() => { void calculateQuote(); });
-  useEffect(() => {
-    if (onlyPostalCodeDigits(postalCode).length !== 8) return;
-    const timer = setTimeout(() => quoteAddress(), selectedAddressId ? 0 : 350);
-    return () => {
-      clearTimeout(timer);
-      quoteVersion.current += 1;
-    };
-  }, [selectedAddressId, postalCode, quoteItemsKey]);
+  function requireShippingQuote(message: string) {
+    setShippingOptions([]);
+    setSelectedServiceId("");
+    setQuotedPostalCode("");
+    lastCouponShippingKey.current = null;
+    setShippingError(message);
+  }
 
   async function applyCoupon() {
     const version = ++couponVersion.current;
+    lastCouponShippingKey.current = shippingKey;
     setApplyingCoupon(true);
     setCouponError("");
     setCoupon(null);
@@ -116,13 +123,19 @@ export default function CheckoutForm({
       const response = await fetch("/api/coupons/validate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: couponCode, items }),
+        body: JSON.stringify({
+          code: couponCode, items, postalCode,
+          shippingServiceId: selectedShipping?.serviceId,
+          shippingPriceCents: selectedShipping?.priceCents,
+        }),
       });
       const result = await response.json();
       if (version !== couponVersion.current) return;
+      if (result.kind === "shipping") setShippingCoupon(true);
+      if (!response.ok && result.code === "SHIPPING_REQUOTE_REQUIRED") requireShippingQuote(result.error);
       if (!response.ok)
         throw new Error(result.error || "Não foi possível aplicar o cupom.");
-      setCoupon(result);
+      setCoupon({ ...result, shippingKey });
       setCouponCode(result.code);
     } catch (error) {
       if (version === couponVersion.current)
@@ -197,6 +210,7 @@ export default function CheckoutForm({
       setShippingOptions(result.options);
       setQuotedPreparationDays(result.preparationDays ?? null);
       setQuotedPostalCode(result.postalCode);
+      setQuotedItemsKey(quoteItemsKey);
       setSelectedServiceId(result.options[0].serviceId);
     } catch (quoteError) {
       if (version !== quoteVersion.current) return;
@@ -211,6 +225,21 @@ export default function CheckoutForm({
       if (version === quoteVersion.current) setQuoting(false);
     }
   }
+
+  const quoteAddress = useEffectEvent(() => { void calculateQuote(); });
+  useEffect(() => {
+    if (onlyPostalCodeDigits(postalCode).length !== 8) return;
+    const timer = setTimeout(() => quoteAddress(), selectedAddressId ? 0 : 350);
+    return () => {
+      clearTimeout(timer);
+      quoteVersion.current += 1;
+    };
+  }, [selectedAddressId, postalCode, quoteItemsKey]);
+
+  const revalidateShippingCoupon = useEffectEvent(() => {
+    if (shippingCoupon && shippingKey && lastCouponShippingKey.current !== shippingKey) void applyCoupon();
+  });
+  useEffect(() => { revalidateShippingCoupon(); }, [shippingKey, shippingCoupon]);
 
   function showDocumentError(message = "Informe um CPF válido com 11 dígitos.") {
     setDocumentError(message);
@@ -302,10 +331,13 @@ export default function CheckoutForm({
       }
 
       if (!response.ok && result.code === "SHIPPING_REQUOTE_REQUIRED") {
-        setShippingOptions([]);
-        setSelectedServiceId("");
-        setQuotedPostalCode("");
-        setShippingError(result.error || "Calcule novamente a entrega antes de pagar.");
+        requireShippingQuote(result.error || "Calcule novamente a entrega antes de pagar.");
+        setSubmitting(false);
+        return;
+      }
+      if (!response.ok && result.field === "couponCode" && appliedCoupon?.kind === "shipping") {
+        setCoupon(null);
+        setCouponError(result.error || "Não foi possível aplicar o cupom a esta entrega.");
         setSubmitting(false);
         return;
       }
@@ -661,6 +693,7 @@ export default function CheckoutForm({
               onChange={(event) => {
                 couponVersion.current += 1;
                 setApplyingCoupon(false);
+                setShippingCoupon(false);
                 setCouponCode(event.target.value.toUpperCase());
                 setCoupon(null);
                 setCouponError("");
@@ -682,6 +715,7 @@ export default function CheckoutForm({
                 onClick={() => {
                   couponVersion.current += 1;
                   setCouponCode("");
+                  setShippingCoupon(false);
                   setCoupon(null);
                   setCouponError("");
                   setApplyingCoupon(false);
@@ -696,8 +730,9 @@ export default function CheckoutForm({
               role="status"
               className="mt-3 break-words text-sm text-emerald-800"
             >
-              Cupom {appliedCoupon.code} aplicado: −
-              {formatBrl(appliedCoupon.discountCents)}.
+              {appliedCoupon.kind === "shipping"
+                ? `Frete grátis com o cupom ${appliedCoupon.code}. Você economizou ${formatBrl(appliedCoupon.discountCents)} na entrega.`
+                : `Cupom ${appliedCoupon.code} aplicado: −${formatBrl(appliedCoupon.discountCents)}.`}
             </p>
           )}
           {couponError && (
@@ -706,9 +741,7 @@ export default function CheckoutForm({
             </p>
           )}
           <p className="mt-3 text-xs leading-5 text-[#647087]">
-            Um cupom por pedido. O desconto vale para os produtos; o frete
-            permanece igual. A disponibilidade será confirmada ao iniciar o
-            pagamento.
+            Use um cupom por pedido. Para aplicar um cupom de frete, escolha a modalidade de entrega.
           </p>
         </section>
 
@@ -794,7 +827,7 @@ export default function CheckoutForm({
             {appliedCoupon && (
               <div className="flex justify-between gap-4 text-[#d8bc7b]">
                 <dt className="min-w-0 break-all">
-                  Desconto · {appliedCoupon.code}
+                  {appliedCoupon.kind === "shipping" ? "Desconto no frete" : "Desconto"} · {appliedCoupon.code}
                 </dt>
                 <dd className="shrink-0">
                   −{formatBrl(appliedCoupon.discountCents)}
@@ -802,7 +835,7 @@ export default function CheckoutForm({
               </div>
             )}
             <div className="flex justify-between gap-4">
-              <dt className="text-white/55">Entrega</dt>
+              <dt className="text-white/55">{appliedCoupon?.kind === "shipping" ? "Frete cotado" : "Entrega"}</dt>
               <dd className="text-right">
                 {selectedShipping
                   ? selectedShipping.priceCents === 0 ? "Grátis" : formatBrl(selectedShipping.priceCents)

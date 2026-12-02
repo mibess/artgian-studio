@@ -327,7 +327,7 @@ function LabelSection({ order, onOrderChange }: { order: AdminOrder; onOrderChan
         {service} <span className="text-[#8a979d]">via {shipping.providerName}</span>
       </p>
       <p className="mt-0.5 text-xs text-[#8a979d]">
-        Frete pago pelo cliente: {order.totals.shippingCents ? formatBrl(order.totals.shippingCents) : "grátis"}
+        Frete pago pelo cliente: {order.totals.couponKind === "shipping" || !order.totals.shippingCents ? "grátis" : formatBrl(order.totals.shippingCents)}
         {shipping.deliveryDays ? ` · prazo de ${shipping.deliveryDays} ${shipping.deliveryDays === 1 ? "dia útil" : "dias úteis"}` : ""}
       </p>
 
@@ -499,8 +499,8 @@ function PaymentSection({ order }: { order: AdminOrder }) {
     <Section title="Pagamento" labelledBy={`pedido-${order.id}-pagamento`} aside={order.paymentId && <span className="text-[11px] text-[#8a979d]">Mercado Pago #{order.paymentId}</span>}>
       <dl className="space-y-1.5 text-sm text-[#415967]">
         <div className={row}><dt>Produtos</dt><dd className="tabular-nums">{formatBrl(totals.subtotalCents)}</dd></div>
-        {totals.discountCents > 0 && <div className={row}><dt>Cupom {totals.couponCode}</dt><dd className="tabular-nums text-[#22654c]">−{formatBrl(totals.discountCents)}</dd></div>}
-        <div className={row}><dt>Frete</dt><dd className="tabular-nums">{totals.shippingCents ? formatBrl(totals.shippingCents) : "Grátis"}</dd></div>
+        {totals.discountCents > 0 && <div className={row}><dt>{totals.couponKind === "shipping" ? "Cupom de frete" : "Cupom"} {totals.couponCode}</dt><dd className="tabular-nums text-[#22654c]">−{formatBrl(totals.discountCents)}</dd></div>}
+        <div className={row}><dt>{totals.couponKind === "shipping" ? "Frete cotado" : "Frete"}</dt><dd className="tabular-nums">{totals.shippingCents ? formatBrl(totals.shippingCents) : "Grátis"}</dd></div>
         <div className={`${row} border-t border-[#efeee8] pt-2 font-semibold text-[#193244]`}><dt>Total</dt><dd className="tabular-nums">{formatBrl(totals.totalCents)}</dd></div>
       </dl>
     </Section>

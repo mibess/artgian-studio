@@ -5,6 +5,17 @@ import { pathToFileURL } from "node:url";
 
 const digest = value => createHash("sha256").update(value).digest("hex");
 
+export async function verifyShippingCouponSchema(connection) {
+  const coupons = (await connection.execute("PRAGMA table_info(coupons)")).rows;
+  for (const name of ["reserved_cents", "redeemed_cents"]) {
+    if (!coupons.some(row => row.name === name && row.type === "INTEGER" && Number(row.notnull) === 1 && String(row.dflt_value) === "0"))
+      throw new Error(`A coluna ${name} de cupons de frete está ausente ou inválida.`);
+  }
+  const orders = (await connection.execute("PRAGMA table_info(orders)")).rows;
+  if (!orders.some(row => row.name === "coupon_released_at" && row.type === "TEXT" && Number(row.notnull) === 0 && row.dflt_value === null))
+    throw new Error("A coluna de liberação da reserva de cupom está ausente ou inválida.");
+}
+
 export async function verifyCustomerNotificationsSchema(connection) {
   const columns = (await connection.execute("PRAGMA table_info(orders)")).rows;
   if (!columns.some(row => row.name === "whatsapp_opt_in" && row.type === "INTEGER" && Number(row.notnull) === 1 && ["0", "false"].includes(String(row.dflt_value).toLowerCase())) ||
@@ -122,6 +133,7 @@ export async function verifyStoreSchema(client, { applyContact = false } = {}) {
     await verifyOrderMessagesSchema(tx);
     await verifyCustomerNotificationsSchema(tx);
     await verifyTestOrdersSchema(tx);
+    await verifyShippingCouponSchema(tx);
     if (applyContact) await tx.commit();
     else await tx.rollback();
     console.log(`Schema do banco verificado: ${expected.tag}.`);

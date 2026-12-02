@@ -142,6 +142,7 @@ beforeEach(async () => {
   vi.stubEnv("MERCADO_PAGO_ENVIRONMENT", "test");
   vi.stubEnv("MERCADO_PAGO_WEBHOOK_SECRET", "test-secret");
   vi.stubEnv("MELHOR_ENVIO_ENVIRONMENT", "sandbox");
+  vi.stubEnv("SHIPPING_PROVIDER", "melhor_envio");
   vi.stubEnv("MELHOR_ENVIO_ACCESS_TOKEN", "test-token");
   vi.stubEnv("MELHOR_ENVIO_ORIGIN_POSTAL_CODE", "01001000");
   vi.stubEnv("MELHOR_ENVIO_USER_AGENT", "Test (test@example.com)");
@@ -427,6 +428,61 @@ describe("discount rules and atomic reservations", () => {
         )
       ).status,
     ).toBe(401);
+  });
+});
+
+describe("shipping campaign checkout", () => {
+  const code = "FRETEGRATIS1";
+  const submit = (addressNumber = "1", shippingPriceCents = 12_000) =>
+    checkout(request("/api/checkout", { ...checkoutBody, couponCode: code, shippingPriceCents, addressNumber }));
+  beforeEach(async () => {
+    vi.stubEnv("SHIPPING_PROVIDER", "super_frete");
+    vi.stubEnv("SUPER_FRETE_API_KEY", "test-token");
+    await seed({ code, kind: "shipping", value: 20_000, maxUses: null });
+    const original = mock.fetch.getMockImplementation()!;
+    mock.fetch.mockImplementation((url: string, options?: RequestInit) =>
+      url.endsWith("/api/v0/calculator")
+        ? Promise.resolve(Response.json([{
+            id: 1, name: "PAC", price: 120, delivery_time: 4, company: { id: 1, name: "Correios" },
+            packages: [{ weight: 1.1, dimensions: { width: 20, height: 30, length: 30 } }],
+          }]))
+        : original(url, options),
+    );
+  });
+
+  it("quotes full shipping from the provider, without reserving or discounting products", async () => {
+    const preview = (fields: Record<string, unknown>) => validate(request("/api/coupons/validate", { items, code, ...fields }));
+    expect((await preview({})).status).toBe(400);
+    const selection = { postalCode: checkoutBody.postalCode, shippingServiceId: "1", shippingPriceCents: 12_000 };
+    expect((await preview({ ...selection, shippingPriceCents: 1 })).status).toBe(409);
+    expect(await (await preview(selection)).json()).toMatchObject({ kind: "shipping", subtotalCents: 18_260, discountCents: 12_000 });
+    expect((await db.select().from(coupons))[0].reservedCents).toBe(0);
+    vi.stubEnv("SHIPPING_PROVIDER", "melhor_envio");
+    expect((await submit("1", 1500)).status).toBe(400);
+    expect(await db.select().from(orders)).toHaveLength(0);
+  });
+
+  it("reserves only one of two competing orders and reuses its own payment", async () => {
+    const results = await Promise.all([submit("10"), submit("20")]);
+    expect(results.map(result => result.status).sort()).toEqual([201, 409]);
+    const [order] = await db.select().from(orders);
+    expect(order).toMatchObject({ couponKind: "shipping", discountCents: 12_000, shippingCents: 12_000, totalCents: 18_260 });
+    expect(order.paymentExpiresAt).toBeTruthy();
+    expect((await submit(order.addressNumber)).status).toBe(200);
+    const prefs = mock.fetch.mock.calls.filter(([url]) => url.includes("checkout/preferences"));
+    expect(prefs).toHaveLength(1);
+    const payment = JSON.parse(prefs[0][1].body);
+    expect(payment.shipments.cost).toBe(0);
+    expect(payment.items.map((item: { unit_price: number }) => item.unit_price)).toEqual([54.9, 17.9]);
+    expect((await db.select().from(coupons))[0]).toMatchObject({ reservedCents: 12_000, redeemedCents: 0 });
+  });
+
+  it("accepts the exact remaining balance, including when the freight costs more than the products", async () => {
+    await db.update(coupons).set({ redeemedCents: 8_000 });
+    const shipping = { provider: "super_frete", priceCents: 12_000 };
+    await expect(quoteCoupon(db, code, 4_000, undefined, shipping)).resolves.toMatchObject({ discountCents: 12_000 });
+    await expect(quoteCoupon(db, code, 4_000, undefined, { ...shipping, priceCents: 12_001 })).rejects.toThrow(/saldo/);
+    await expect(quoteCoupon(db, code, 4_000, undefined, { ...shipping, priceCents: 0 })).rejects.toThrow(/já tem frete grátis/);
   });
 });
 
@@ -808,6 +864,37 @@ describe("checkout and payment lifecycle", () => {
 });
 
 describe("admin management", () => {
+  it("manages a shipping campaign without overwriting its reserved and redeemed balance", async () => {
+    vi.stubEnv("ADMIN_USERNAME", "artgian");
+    vi.stubEnv("ADMIN_PASSWORD", "test-password");
+    const submit = (values: Record<string, string>) => manage(new Request(`${root}/api/admin/coupons`, {
+      method: "POST",
+      headers: {
+        authorization: `Basic ${Buffer.from("artgian:test-password").toString("base64")}`,
+        origin: root,
+        accept: "application/json",
+      },
+      body: new URLSearchParams(values),
+    }));
+    const form = { code: "FRETEGRATIS1", kind: "shipping", value: "200,00", active: "on" };
+    const create = await submit({ ...form, action: "create" });
+    expect(create.status).toBe(200);
+    expect((await create.json()).redirectTo).toContain("tab=shipping");
+    const [coupon] = await db.select().from(coupons);
+    expect(coupon).toMatchObject({
+      kind: "shipping", value: 20000, maxUses: null, reservedCents: 0, redeemedCents: 0,
+    });
+    await db.update(coupons).set({ allocatedUses: 2, reservedCents: 1000, redeemedCents: 1500 }).where(eq(coupons.id, coupon.id));
+    const edit = { ...form, action: "update", id: coupon.id };
+    expect((await submit({ ...edit, value: "24,99" })).status).toBe(409);
+    expect((await submit({ ...edit, kind: "fixed", reusable: "on" })).status).toBe(409);
+    expect((await submit({ action: "delete", id: coupon.id })).status).toBe(409);
+    expect((await submit({ ...edit, value: "25,00", active: "" })).status).toBe(200);
+    expect((await db.select().from(coupons))[0]).toMatchObject({
+      active: false, value: 2500, reservedCents: 1000, redeemedCents: 1500,
+    });
+  });
+
   it("requires admin credentials and same origin; creates, edits and deletes a reusable coupon", async () => {
     vi.stubEnv("ADMIN_USERNAME", "artgian");
     vi.stubEnv("ADMIN_PASSWORD", "test-password");

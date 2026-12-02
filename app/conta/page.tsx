@@ -103,7 +103,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
                   <div><p className="text-[0.6rem] text-[#647087]">Total com frete</p><strong className="font-serif text-2xl font-normal">{formatBrl(order.totalCents)}</strong></div>
                   <Link href={paid ? `/conta/pedidos/${order.id}` : paymentHref} className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full bg-[#0b2447] px-3 py-2.5 text-[0.7rem] font-semibold text-white transition hover:bg-[#19385e]">{paid ? "Acompanhar pedido" : order.status === "pending" || order.status === "rejected" ? "Continuar pagamento" : "Ver pagamento"}<ArrowRight size={15} /></Link>
                 </div>
-                {order.discountCents > 0 && <p className="mt-2 text-[0.65rem] text-emerald-800">Cupom {order.couponCode}: −{formatBrl(order.discountCents)}</p>}
+                {order.discountCents > 0 && <p className="mt-2 text-[0.65rem] text-emerald-800">{order.couponKind === "shipping" ? "Cupom de frete" : "Cupom"} {order.couponCode} · −{formatBrl(order.discountCents)}</p>}
               </article>;
             })}
           </div>}
