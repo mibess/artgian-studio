@@ -91,6 +91,18 @@ describe("store analytics privacy and measurement", () => {
     expect(serialized).not.toMatch(/private-name|private-message|5516997432741/);
   });
 
+  it("measures the chosen model at its catalog price", () => {
+    const kitProduct = {
+      ...product,
+      personalization: { ...product.personalization, kitOptions: { standardLabel: "GYM", personalizedLabel: "Personalizado" } },
+      kits: [{ quantity: 30, priceCents: 13500, shippingPackage: product.shippingPackage!, personalized: { priceCents: 16500 } }],
+    };
+    expect(analytics.analyticsItem(kitProduct, 2, "preto", 30, "personalized")).toMatchObject({
+      price: 165, quantity: 2, item_variant: "preto/kit-30/personalized",
+    });
+    expect(analytics.analyticsItem(kitProduct).price).toBe(135);
+  });
+
   it("immediately stops events when consent is revoked", () => {
     analytics.saveAnalyticsConsent("accepted");
     analytics.syncAnalyticsPage(catalog);

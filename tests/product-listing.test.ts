@@ -150,6 +150,10 @@ describe("vitrine", () => {
     expect(productPrice(orcamento)).toEqual({ value: "Sob orçamento", cents: null });
   });
 
+  it("inclui o preço do kit personalizado ao exibir o menor preço", () => {
+    const kit = { quantity: 20, priceCents: 12000, shippingPackage: { widthCm: 12, heightCm: 5, lengthCm: 18, weightKg: 0.35 }, personalized: { priceCents: 10000 } };
+    expect(productPrice({ ...palhetas, kits: [kit] })).toMatchObject({ prefix: "A partir de", cents: 10000 });
+  });
   it("ordena por preço deixando peças sob orçamento por último", () => {
     const list = [orcamento, organizador, suporte, bandeja];
     expect(sortProducts(list, "menor-preco").map((p) => p.id)).toEqual(["suporte", "bandeja", "organizador", "orcamento"]);
