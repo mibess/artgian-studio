@@ -1,6 +1,6 @@
 import { getProductCatalog } from "./products/repository";
 import { cartSelections, type CartItem } from "./cart";
-import { getProductSelection, type ProductCatalog } from "./catalog";
+import { getProductSelection, type PersonalizationMode, type ProductCatalog } from "./catalog";
 import {
   calculateCartShipping as calculateMelhorEnvioCartShipping,
   createAndPurchaseSandboxLabel,
@@ -125,6 +125,7 @@ export async function quoteProductShipping(input: {
   color?: string;
   quantity?: number | string;
   kitQuantity?: number;
+  personalizationMode?: PersonalizationMode;
   personalization?: string;
   destinationPostalCode: string;
 }) {

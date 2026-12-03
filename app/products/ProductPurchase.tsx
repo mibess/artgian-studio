@@ -2,13 +2,13 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import type { Product } from "../../lib/catalog";
-import { getProductSelection } from "../../lib/catalog";
+import { getPersonalizationRules, getProductSelection, PERSONALIZATION_MODES } from "../../lib/catalog";
 import AddToCartButton from "../components/AddToCartButton";
 import { announceProductColor } from "../components/ProductColorImage";
 import ProductDelivery from "./ProductDelivery";
 import { useProductOptions } from "./ProductOptions";
 export default function ProductPurchase({ product }: { product: Product }) {
-  const { variant, kit, setColor, setKitQuantity } = useProductOptions();
+  const { variant, kit, setColor, setKitQuantity, personalizationMode, setPersonalizationMode } = useProductOptions();
   const color = variant?.key ?? "";
   const [quantity, setQuantity] = useState(product.minimumQuantity);
   const [name, setName] = useState("");
@@ -36,12 +36,15 @@ export default function ProductPurchase({ product }: { product: Product }) {
         )}
       </div>
     );
+  const options = product.personalization.kitOptions;
+  const { acceptsText, requiresText } = getPersonalizationRules(product, personalizationMode);
   const item = {
     productId: product.id,
     color,
     quantity,
     ...(kit && { kitQuantity: kit.quantity }),
-    personalization: product.customizable ? name.trim() || null : null,
+    ...(personalizationMode && { personalizationMode }),
+    personalization: acceptsText ? name.trim() || null : null,
   };
   const valid = Boolean(
     getProductSelection(
@@ -57,7 +60,8 @@ export default function ProductPurchase({ product }: { product: Product }) {
       quantidade: String(quantity),
     });
     if (kit) query.set("kit", String(kit.quantity));
-    if (product.customizable) query.set("personalizacao", name.trim());
+    if (personalizationMode) query.set("modalidade", personalizationMode);
+    if (item.personalization) query.set("personalizacao", item.personalization);
     startTransition(() => router.push(`/comprar?${query}`));
   }
   return (
@@ -78,15 +82,38 @@ export default function ProductPurchase({ product }: { product: Product }) {
           </select>
         </label>
       )}
+      {options && (
+        <fieldset className="mb-6">
+          <legend className="mb-2 text-sm font-semibold">Modelo</legend>
+          <div className="flex flex-wrap gap-2">
+            {PERSONALIZATION_MODES.map(mode => (
+              <label
+                key={mode}
+                className={`flex cursor-pointer items-center gap-2 rounded-full border px-4 py-2.5 text-sm font-semibold ${personalizationMode === mode ? "border-current bg-white shadow-sm" : "border-current/20 bg-white/40"}`}
+              >
+                <input
+                  type="radio"
+                  name="modalidade"
+                  checked={personalizationMode === mode}
+                  value={mode}
+                  onChange={() => setPersonalizationMode(mode)}
+                  className="accent-[#193244]"
+                />
+                {mode === "standard" ? options.standardLabel : options.personalizedLabel}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
       <ProductDelivery product={product} item={item} valid={valid} />
-      {product.customizable && (
+      {acceptsText && (
         <label className="mb-6 block text-sm font-semibold">
           {product.personalization.label}
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
             maxLength={product.personalization.maxLength}
-            required={product.personalization.required}
+            required={requiresText}
             placeholder="Seu Nome"
             className="mt-3 h-12 w-full rounded-xl border border-current/20 bg-white/60 px-4"
           />
@@ -168,13 +195,13 @@ export default function ProductPurchase({ product }: { product: Product }) {
         >
           {pending
             ? "Abrindo checkout…"
-            : product.customizable
+            : acceptsText
               ? "Comprar personalizado"
               : "Comprar agora"}
           <span aria-hidden="true">→</span>
         </button>
       </div>
-      <AddToCartButton key={kit?.quantity} item={item} disabled={!valid} />
+      <AddToCartButton key={`${kit?.quantity ?? ""}-${personalizationMode ?? ""}`} item={item} disabled={!valid} />
     </div>
   );
 }

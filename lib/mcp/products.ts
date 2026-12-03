@@ -21,7 +21,7 @@ export const createProductSchema = z.object({
   priceCents: z.number().int().positive().max(100_000_000).optional().describe("Preço em centavos. Nos produtos vendidos em kits, informe o preço total em cada kit."),
   imageIds: z.array(z.string().uuid()).min(1).max(10).describe("IDs de imagens já enviadas por esta conexão; primeira imagem é a capa. Sem imagem, não há cadastro."),
   shippingPackage: storefrontSchema.shape.shippingPackage.optional().describe("Medidas da embalagem e peso de envio em kg. Ao vender kits, informe a embalagem de cada kit."),
-  kits: storefrontSchema.shape.kits.describe("Opções de kit com quantidade de peças, preço total em centavos e embalagem do kit completo."),
+  kits: storefrontSchema.shape.kits.describe("Opções de kit com quantidade, preço total em centavos e embalagem. Para kits com e sem texto, configure personalization.kitOptions e envie personalized.priceCents em cada kit. Use personalized.shippingPackage quando a embalagem personalizada for diferente."),
   productionTime: z.string().max(500).default("").describe("Observação legada de produção, usada somente quando fulfillment não estiver configurado. Prefira fulfillment para disponibilidade e prazo de envio confirmados."),
   fulfillment: storefrontSchema.shape.fulfillment.describe("Disponibilidade e prazo máximo até envio após confirmação do pagamento: readyToShip indica pronta entrega; preparationDays é um inteiro de 0 a 365 dias úteis (mínimo 1 para sob encomenda). Transporte é calculado separadamente pelo CEP. Não invente valores; omita se não confirmados."),
   materials: z.array(z.string().max(200)).max(30).default([]),

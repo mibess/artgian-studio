@@ -233,6 +233,43 @@ describe("multi-item checkout", () => {
       });
     }
   });
+  it("checks the kit model and its text before charging the model price and quoting its package", async () => {
+    const product = catalog[items[0].productId];
+    const smallBox = { widthCm: 14, heightCm: 6, lengthCm: 16, weightKg: 0.45 };
+    const bigBox = { widthCm: 16, heightCm: 8, lengthCm: 20, weightKg: 0.6 };
+    const kitCatalog = {
+      [product.id]: {
+        ...product, customizable: true, basePriceCents: null, shippingPackage: null,
+        kits: [{ quantity: 30, priceCents: 13500, shippingPackage: smallBox, personalized: { priceCents: 16500, shippingPackage: bigBox } }],
+        personalization: {
+          enabled: true, required: false, label: "Texto", maxLength: 20,
+          kitOptions: { standardLabel: "GYM", personalizedLabel: "Personalizado" },
+        },
+      },
+    };
+    const gym = { ...items[0], quantity: 1, kitQuantity: 30, personalizationMode: "standard" };
+    const custom = { ...gym, personalizationMode: "personalized", personalization: "Ana" };
+    for (const invalid of [{ ...gym, personalization: "Ana" }, { ...custom, personalization: "  " }, { ...gym, personalizationMode: undefined }]) {
+      vi.mocked(getProductCatalog).mockResolvedValueOnce(kitCatalog);
+      expect((await POST(request({ ...payload, items: [invalid] }))).status).toBe(400);
+    }
+    expect(mock.fetch).not.toHaveBeenCalled();
+    vi.mocked(getProductCatalog).mockResolvedValueOnce(kitCatalog);
+    const response = await POST(request({ ...payload, items: [gym, { ...custom, unitPriceCents: 13500, shippingPackage: smallBox }] }));
+    expect(response.status).toBe(201);
+    expect(JSON.parse(mock.fetch.mock.calls[0][1].body).products).toMatchObject([
+      { quantity: 1, width: 14, height: 6, length: 16, weight: 0.45 },
+      { quantity: 1, width: 16, height: 8, length: 20, weight: 0.6 },
+    ]);
+    expect(mock.values.mock.calls[0][0]).toMatchObject({ subtotalCents: 30000 });
+    expect(mock.values.mock.calls[1][0]).toMatchObject([
+      { productName: `${product.name} · Kit com 30 unidades · GYM`, personalization: null, unitPriceCents: 13500, shippingPackageSnapshot: JSON.stringify(smallBox) },
+      { productName: `${product.name} · Kit com 30 unidades · Personalizado`, personalization: "Ana", unitPriceCents: 16500, shippingPackageSnapshot: JSON.stringify(bigBox) },
+    ]);
+    expect(JSON.parse(mock.fetch.mock.calls[1][1].body).items).toMatchObject([
+      { unit_price: 135 }, { unit_price: 165 },
+    ]);
+  });
   it("rejects checkout without an authenticated account", async () => {
     mock.session.mockResolvedValue(null);
     const response = await POST(request({ ...payload, userId: "forged-id" }));

@@ -1,4 +1,4 @@
-import type { Product, ProductCatalog } from "./catalog";
+import { getKitOffer, type PersonalizationMode, type Product, type ProductCatalog } from "./catalog";
 
 export const ANALYTICS_CONSENT_KEY = "artgian:analytics-consent:v1";
 export const ANALYTICS_CONSENT_EVENT = "artgian:analytics-consent-change";
@@ -103,13 +103,14 @@ function canMeasure() {
 }
 
 /** Never copy URLs, form text, customization, contact details or order IDs. */
-export function analyticsItem(product: Product, quantity = 1, variantKey?: string, kitQuantity?: number) {
+export function analyticsItem(product: Product, quantity = 1, variantKey?: string, kitQuantity?: number, mode?: PersonalizationMode) {
   const variant = product.variants.find((item) => item.key === variantKey);
   const kit = kitQuantity === undefined
     ? product.kits?.[0]
     : product.kits?.find(option => option.quantity === kitQuantity);
-  const priceCents = kit?.priceCents ?? variant?.priceCents ?? product.basePriceCents;
-  const variantName = [variant?.key, kit && `kit-${kit.quantity}`].filter(Boolean).join("/");
+  const selectedMode = product.personalization.kitOptions ? mode ?? "standard" : undefined;
+  const priceCents = kit ? getKitOffer(kit, selectedMode).priceCents : variant?.priceCents ?? product.basePriceCents;
+  const variantName = [variant?.key, kit && `kit-${kit.quantity}`, selectedMode].filter(Boolean).join("/");
   return {
     item_id: product.id,
     item_name: product.name,
@@ -132,8 +133,8 @@ function sendEvent(name: AnalyticsEvent, parameters: EventParameters = {}) {
   });
 }
 
-export function trackAddToCart(product: Product, quantity: number, variantKey: string, kitQuantity?: number) {
-  const item = analyticsItem(product, quantity, variantKey, kitQuantity);
+export function trackAddToCart(product: Product, quantity: number, variantKey: string, kitQuantity?: number, mode?: PersonalizationMode) {
+  const item = analyticsItem(product, quantity, variantKey, kitQuantity, mode);
   sendEvent("add_to_cart", {
     currency: "BRL",
     ...(item.price !== undefined ? { value: item.price * quantity } : {}),

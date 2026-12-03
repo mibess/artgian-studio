@@ -34,6 +34,16 @@ export async function saveProduct(raw: string, actor = "admin", transaction?: Pr
       for (const field of ["kits", "fulfillment", "technicalDetails"] as const) {
         if (input.storefront[field] === undefined) input.storefront[field] = previous[field];
       }
+      const personalization = input.storefront.personalization;
+      if (previous.personalization.kitOptions && personalization && typeof personalization === "object" && personalization.kitOptions === undefined) {
+        personalization.kitOptions = previous.personalization.kitOptions;
+        if (Array.isArray(input.storefront.kits)) {
+          for (const kit of input.storefront.kits) {
+            if (kit && typeof kit === "object" && kit.personalized === undefined)
+              kit.personalized = previous.kits?.find(option => option.quantity === kit.quantity)?.personalized;
+          }
+        }
+      }
     }
     const parsed = productInputSchema.safeParse(input);
     if (!parsed.success)

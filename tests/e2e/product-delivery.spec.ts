@@ -2,13 +2,14 @@ import { randomUUID } from "node:crypto";
 import { createClient } from "@libsql/client";
 import { test, expect, type APIRequestContext, type Route } from "@playwright/test";
 import { loginAdmin } from "./admin-login";
-import type { ProductKit } from "../../lib/catalog";
+import type { Product, ProductKit } from "../../lib/catalog";
 
 async function createDeliveryProduct(
   request: APIRequestContext,
   fulfillment: { readyToShip: boolean; preparationDays: number } | null,
   personalized = false,
   kits?: ProductKit[],
+  kitOptions?: Product["personalization"]["kitOptions"],
 ) {
   const slug = `prazo-e2e-${randomUUID().slice(0, 8)}`;
   const name = `Peça ${slug}`;
@@ -30,7 +31,7 @@ async function createDeliveryProduct(
         ],
         kits,
         shippingPackage: kits ? null : { widthCm: 20, heightCm: 10, lengthCm: 20, weightKg: 0.5 },
-        personalization: { enabled: personalized, required: personalized, maxLength: 20, label: "Nome na peça" },
+        personalization: { enabled: personalized, required: personalized && !kitOptions, maxLength: 20, label: "Nome na peça", kitOptions },
         presentation: {
           template: "standard", accent: "#b88a3b", background: "#f7f3ea", copy: {},
           media: [{ src: "/organizador-arco-capa.png", alt: name }],
@@ -106,6 +107,61 @@ test("cliente escolhe o kit, recalcula o frete do CEP e compra a quantidade sele
   const next = new URL(page.url()).searchParams.get("next")!;
   const query = new URL(next, "http://127.0.0.1:3108").searchParams;
   expect(Object.fromEntries(query)).toMatchObject({ produto: product.slug, kit: "30", quantidade: "1", personalizacao: "Ana" });
+});
+
+test("cliente escolhe GYM sem texto ou personalizado com texto no mesmo kit", async ({ page, request }) => {
+  const shippingPackage = { widthCm: 18, heightCm: 5, lengthCm: 20, weightKg: 0.35 };
+  const product = await createDeliveryProduct(request, null, true, [
+    { quantity: 20, priceCents: 10000, shippingPackage, personalized: { priceCents: 12000 } },
+    { quantity: 30, priceCents: 13500, shippingPackage, personalized: { priceCents: 16500 } },
+  ], { standardLabel: "GYM", personalizedLabel: "Personalizado" });
+  await page.route("**/api/shipping/quote", route => {
+    const item = route.request().postDataJSON().items[0];
+    const response = quote(null);
+    response.options[0].priceCents = item.personalizationMode === "personalized" ? 2400 : 1500;
+    return route.fulfill({ json: response });
+  });
+  await page.goto(product.path);
+  const text = page.getByLabel("Nome na peça");
+  const gym = page.getByRole("radio", { name: "GYM", exact: true });
+  const personalized = page.getByRole("radio", { name: "Personalizado", exact: true });
+  const add = page.getByRole("button", { name: "Adicionar ao carrinho" });
+  const delivery = page.getByRole("region", { name: "Entrega e disponibilidade" });
+  await expect(gym).toBeChecked();
+  await expect(text).toHaveCount(0);
+  await expect(page.getByText("R$ 100,00 por kit", { exact: true })).toBeVisible();
+  await page.getByLabel("Calcule quando chega no seu CEP").fill("01001000");
+  await page.getByRole("button", { name: "Calcular entrega" }).click();
+  await expect(delivery).toContainText("R$ 15,00");
+  await add.click();
+  await personalized.check();
+  await expect(text).toHaveAttribute("required", "");
+  await expect(add).toBeDisabled();
+  await expect(page.getByText("R$ 120,00 por kit", { exact: true })).toBeVisible();
+  await expect(delivery).not.toContainText("R$ 15,00");
+  await text.pressSequentially("Ana");
+  await expect(delivery).toContainText("R$ 24,00");
+  await add.click();
+  await gym.check();
+  await expect(text).toHaveCount(0);
+  await expect(add).toBeEnabled();
+  await expect(delivery).toContainText("R$ 15,00");
+  await page.getByRole("combobox", { name: "Unidades por kit" }).selectOption("30");
+  await expect(page.getByText("R$ 135,00 por kit", { exact: true })).toBeVisible();
+  await personalized.check();
+  await expect(page.getByText("R$ 165,00 por kit", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Comprar personalizado" }).click();
+  await expect(page).toHaveURL(/\/login\?next=/);
+  const next = new URL(page.url()).searchParams.get("next")!;
+  expect(new URL(next, "http://127.0.0.1:3108").searchParams.get("modalidade")).toBe("personalized");
+
+  await page.goto("/carrinho");
+  const gymItem = page.getByRole("article").filter({ hasText: "Kit com 20 unidades · GYM" });
+  const customItem = page.getByRole("article").filter({ hasText: "Kit com 20 unidades · Personalizado" });
+  await expect(gymItem).toContainText("R$ 100,00");
+  await expect(gymItem).not.toContainText("Ana");
+  await expect(customItem).toContainText("R$ 120,00");
+  await expect(customItem).toContainText("Ana");
 });
 
 test("disponibilidade editada no admin aparece antes da compra, na vitrine e no carrinho", async ({ page, request }) => {

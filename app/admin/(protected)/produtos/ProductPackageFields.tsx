@@ -1,5 +1,5 @@
 import { useId } from "react";
-import type { ProductKit, ShippingPackage } from "../../../../lib/catalog";
+import type { ProductKit, ShippingPackage, Storefront } from "../../../../lib/catalog";
 
 const fields = [
   { key: "lengthCm", label: "Comprimento (cm)", hint: "Lado mais longo da base da caixa." },
@@ -16,7 +16,13 @@ export const fieldClass =
   "mt-1.5 w-full rounded-xl border border-[#dcded9] bg-white px-3 py-2.5 text-sm text-[#193244] outline-none focus:border-[#ee6e4f]";
 
 type PackageFields = Record<keyof ShippingPackage, string>;
-export type KitFields = { quantity: string; price: string; shippingPackage: PackageFields };
+export type KitFields = {
+  quantity: string;
+  price: string;
+  shippingPackage: PackageFields;
+  personalizedPrice: string;
+  personalizedPackage?: PackageFields;
+};
 
 export function packageFields(pkg?: ShippingPackage): PackageFields {
   const values = { lengthCm: "", widthCm: "", heightCm: "", weightKg: "" };
@@ -31,6 +37,8 @@ export function kitFields(kit?: ProductKit): KitFields {
     quantity: kit ? String(kit.quantity) : "",
     price: kit ? (kit.priceCents / 100).toFixed(2).replace(".", ",") : "",
     shippingPackage: packageFields(kit?.shippingPackage),
+    personalizedPrice: kit?.personalized ? (kit.personalized.priceCents / 100).toFixed(2).replace(".", ",") : "",
+    personalizedPackage: kit?.personalized?.shippingPackage ? packageFields(kit.personalized.shippingPackage) : undefined,
   };
 }
 
@@ -47,7 +55,16 @@ export function parsePackage(values: PackageFields, context = ""): ShippingPacka
   return result;
 }
 
-export function parseKits(rows: KitFields[]): ProductKit[] {
+function parsePrice(value: string, context: string) {
+  const price = value.trim();
+  const priceCents = Math.round(Number(price.replace(",", ".")) * 100);
+  if (!/^(?:\d+(?:[.,]\d{1,2})?|[.,]\d{1,2})$/.test(price) || !Number.isSafeInteger(priceCents) || priceCents < 1) {
+    throw new Error(`Informe um preço total maior que zero e com até duas casas decimais para ${context}.`);
+  }
+  return priceCents;
+}
+
+export function parseKits(rows: KitFields[], options: Storefront["personalization"]["kitOptions"]): ProductKit[] {
   const quantities = new Set<number>();
   return rows.map((row, index) => {
     const quantity = Number(row.quantity.trim());
@@ -56,12 +73,21 @@ export function parseKits(rows: KitFields[]): ProductKit[] {
     }
     if (quantities.has(quantity)) throw new Error(`Já existe um kit com ${quantity} peças. Use uma quantidade diferente para cada kit.`);
     quantities.add(quantity);
-    const price = row.price.trim();
-    const priceCents = Math.round(Number(price.replace(",", ".")) * 100);
-    if (!/^(?:\d+(?:[.,]\d{1,2})?|[.,]\d{1,2})$/.test(price) || !Number.isSafeInteger(priceCents) || priceCents < 1) {
-      throw new Error(`Informe um preço total maior que zero e com até duas casas decimais para o kit de ${quantity} peças.`);
+    const kitName = `kit de ${quantity} peças`;
+    const standardName = options ? `${kitName} (${options.standardLabel})` : kitName;
+    const kit: ProductKit = {
+      quantity,
+      priceCents: parsePrice(row.price, `o ${standardName}`),
+      shippingPackage: parsePackage(row.shippingPackage, ` do ${standardName}`),
+    };
+    if (options) {
+      const name = `${kitName} (${options.personalizedLabel})`;
+      kit.personalized = { priceCents: parsePrice(row.personalizedPrice, `o ${name}`) };
+      if (row.personalizedPackage) {
+        kit.personalized.shippingPackage = parsePackage(row.personalizedPackage, ` do ${name}`);
+      }
     }
-    return { quantity, priceCents, shippingPackage: parsePackage(row.shippingPackage, ` do kit de ${quantity} peças`) };
+    return kit;
   });
 }
 

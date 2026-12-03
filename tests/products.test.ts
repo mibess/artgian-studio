@@ -309,4 +309,57 @@ describe("single product catalog", () => {
     expect((await save(clear)).status).toBe(200);
     expect(getProductSelection({ ...selection, kitQuantity: 20 }, await getProductCatalog())).toBeNull();
   });
+  it("requires a valid option and resolves kit price, package and mandatory text together", async () => {
+    const { getProductCatalog, productConversationContext } = await import("../lib/products/repository");
+    const product = await input();
+    product.active = true;
+    const store = product.storefront!;
+    const package20 = { widthCm: 12, heightCm: 5, lengthCm: 16, weightKg: 0.2 };
+    const personalizedPackage = { ...package20, heightCm: 7, weightKg: 0.3 };
+    const kitOptions = { standardLabel: "GYM", personalizedLabel: "Personalizado" };
+    store.personalization = { enabled: true, required: false, label: "Texto", maxLength: 8, kitOptions };
+    const gym20 = { quantity: 20, priceCents: 10000, shippingPackage: package20 };
+    const personalized20 = { ...gym20, personalized: { priceCents: 12000, shippingPackage: personalizedPackage } };
+    const personalized30 = { ...gym20, quantity: 30, priceCents: 13500, personalized: { priceCents: 16500 } };
+
+    store.kits = [gym20, personalized30];
+    expect((await save(product)).status).toBe(400);
+    store.kits = [personalized20, personalized30];
+    expect((await save(product)).status).toBe(200);
+    const catalog = await getProductCatalog();
+    const selected = { productId: store.slug, quantity: 2, kitQuantity: 20 };
+    expect(getProductSelection(selected, catalog)).toBeNull();
+    expect(getProductSelection({ ...selected, personalization: "Ana" }, catalog)).toBeNull();
+    expect(getProductSelection({ ...selected, personalizationMode: "standard" }, catalog)).toMatchObject({
+      subtotalCents: 20000, personalization: null, personalizationModeLabel: "GYM",
+      product: { shippingPackage: package20 },
+    });
+    expect(getProductSelection({ ...selected, personalizationMode: "standard", personalization: "Ana" }, catalog)).toBeNull();
+    for (const personalization of [undefined, " ", "texto longo"]) {
+      expect(getProductSelection({ ...selected, personalizationMode: "personalized", personalization }, catalog)).toBeNull();
+    }
+    const custom = { ...selected, personalizationMode: "personalized" as const, personalization: " Ana " };
+    expect(getProductSelection(custom, catalog)).toMatchObject({
+      subtotalCents: 24000, personalization: "Ana", personalizationModeLabel: "Personalizado",
+      product: { shippingPackage: personalizedPackage },
+    });
+    expect(getProductSelection({ ...custom, kitQuantity: 30 }, catalog)).toMatchObject({
+      subtotalCents: 33000, product: { shippingPackage: package20 },
+    });
+    expect(getProductSelection({ ...custom, productId: "suporte-pocket", kitQuantity: undefined }, catalog)).toBeNull();
+    expect(productConversationContext(await record())).toMatchObject({
+      kitOptions, kits: [{ quantity: 20, priceCents: 10000, personalizedPriceCents: 12000 }, { quantity: 30, priceCents: 13500, personalizedPriceCents: 16500 }],
+    });
+    const olderClient = await input();
+    delete olderClient.storefront!.personalization.kitOptions;
+    for (const kit of olderClient.storefront!.kits!) delete kit.personalized;
+    expect((await save(olderClient)).status).toBe(200);
+    const current = await input();
+    expect(current.storefront!.personalization.kitOptions).toEqual(kitOptions);
+    expect(current.storefront!.kits).toEqual([personalized20, personalized30]);
+    current.storefront!.personalization.kitOptions = null;
+    current.storefront!.kits = [gym20];
+    expect((await save(current)).status).toBe(200);
+    expect(getProductSelection(custom, await getProductCatalog())).toBeNull();
+  });
 });

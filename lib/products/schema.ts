@@ -17,6 +17,10 @@ const kits = z.array(z.object({
   quantity: z.number().int().positive(),
   priceCents: cents.positive(),
   shippingPackage,
+  personalized: z.object({
+    priceCents: cents.positive(),
+    shippingPackage: shippingPackage.optional(),
+  }).optional(),
 })).max(30).refine(
   (options) => new Set(options.map((kit) => kit.quantity)).size === options.length,
   "Cada kit precisa ter uma quantidade de peças diferente.",
@@ -103,6 +107,13 @@ export const storefrontSchema = z
       required: z.boolean(),
       maxLength: z.number().int().min(1).max(200),
       label: z.string().min(1).max(100),
+      kitOptions: z.object({
+        standardLabel: z.string().trim().min(1).max(80),
+        personalizedLabel: z.string().trim().min(1).max(80),
+      }).refine(
+        labels => labels.standardLabel.toLocaleLowerCase("pt-BR") !== labels.personalizedLabel.toLocaleLowerCase("pt-BR"),
+        "Use nomes diferentes para as duas opções de kit.",
+      ).nullish(),
     }),
     presentation: presentationSchema,
     seoTitle: z.string().max(200),
@@ -124,6 +135,14 @@ export const storefrontSchema = z
         code: "custom",
         message: "Ative a personalização antes de torná-la obrigatória.",
       });
+    if (v.personalization.kitOptions) {
+      if (!v.personalization.enabled || v.personalization.required)
+        c.addIssue({ code: "custom", message: "Para oferecer kits com e sem texto, ative a personalização e deixe a obrigatoriedade por modalidade." });
+      if (!v.kits?.length || v.kits.some(kit => !kit.personalized))
+        c.addIssue({ code: "custom", message: "Cadastre o preço da opção personalizada para cada quantidade de kit." });
+    } else if (v.kits?.some(kit => kit.personalized)) {
+      c.addIssue({ code: "custom", message: "Ative as duas opções de personalização para usar preços de kit personalizado." });
+    }
   });
 export const productInputSchema = z
   .object({

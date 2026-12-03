@@ -25,7 +25,12 @@ export default function ProductDelivery({
 }) {
   const summary = fulfillmentSummary(product);
   const [postalCode, setPostalCode] = useState("");
-  const [quotedKitQuantity, setQuotedKitQuantity] = useState<number>();
+  const [quotedKit, setQuotedKit] = useState<string>();
+  const kitKey = item.kitQuantity ? `${item.kitQuantity}-${item.personalizationMode ?? ""}` : undefined;
+  // Editing valid lettering does not change the package of a personalized model.
+  const quoteKey = item.personalizationMode
+    ? JSON.stringify([kitKey, item.color, item.quantity, valid])
+    : JSON.stringify(item);
   const StatusIcon = summary.readyToShip ? CheckCircle2 : Clock3;
 
   return (
@@ -58,15 +63,15 @@ export default function ProductDelivery({
         </div>
       </div>
       <DeliveryQuote
-        key={JSON.stringify(item)}
+        key={quoteKey}
         item={item}
         valid={valid}
         postalCode={postalCode}
-        recalculateKit={valid && item.kitQuantity !== undefined && quotedKitQuantity !== undefined && item.kitQuantity !== quotedKitQuantity}
-        onQuoteRequested={() => setQuotedKitQuantity(item.kitQuantity)}
+        recalculateKit={valid && quotedKit !== undefined && kitKey !== quotedKit}
+        onQuoteRequested={() => setQuotedKit(kitKey)}
         onPostalCodeChange={value => {
           setPostalCode(value);
-          setQuotedKitQuantity(undefined);
+          setQuotedKit(undefined);
         }}
       />
     </section>

@@ -4,12 +4,25 @@ export type ShippingPackage = {
   lengthCm: number;
   weightKg: number;
 };
+export const PERSONALIZATION_MODES = ["standard", "personalized"] as const;
+export type PersonalizationMode = (typeof PERSONALIZATION_MODES)[number];
 export type ProductKit = {
   /** Number of pieces in one packaged kit. */
   quantity: number;
   priceCents: number;
   shippingPackage: ShippingPackage;
+  personalized?: { priceCents: number; shippingPackage?: ShippingPackage };
 };
+export function getKitPrices(kit: ProductKit) {
+  return kit.personalized ? [kit.priceCents, kit.personalized.priceCents] : [kit.priceCents];
+}
+export function getKitOffer(kit: ProductKit, mode: PersonalizationMode = "standard") {
+  const offer = mode === "personalized" ? kit.personalized : undefined;
+  return {
+    priceCents: offer?.priceCents ?? kit.priceCents,
+    shippingPackage: offer?.shippingPackage ?? kit.shippingPackage,
+  };
+}
 export type ProductFulfillment = {
   readyToShip: boolean;
   /** Maximum business days between payment confirmation and dispatch. */
@@ -60,6 +73,7 @@ export type Storefront = {
     required: boolean;
     maxLength: number;
     label: string;
+    kitOptions?: { standardLabel: string; personalizedLabel: string } | null;
   };
   presentation: ProductPresentation;
   seoTitle: string;
@@ -101,12 +115,17 @@ export type ProductId = string;
 export function isProductId(value: string, catalog: ProductCatalog): boolean {
   return Object.hasOwn(catalog, value);
 }
+export function getPersonalizationRules(product: Product, mode?: PersonalizationMode) {
+  if (mode) return { acceptsText: mode === "personalized", requiresText: mode === "personalized" };
+  return { acceptsText: product.customizable, requiresText: product.personalization.required };
+}
 export function getProductSelection(
   input: {
     productId?: string;
     color?: string;
     quantity?: number | string;
     kitQuantity?: number;
+    personalizationMode?: PersonalizationMode;
     personalization?: string;
   },
   catalog: ProductCatalog,
@@ -136,26 +155,30 @@ export function getProductSelection(
   const kit = product.kits?.find((option) => option.quantity === input.kitQuantity);
   if (!kit && (product.kits?.length || input.kitQuantity !== undefined)) return null;
   if (!kit && product.basePriceCents === null) return null;
-  if (!product.customizable && input.personalization?.trim()) return null;
-  const text = product.customizable ? input.personalization?.trim() || "" : "";
-  if (
-    product.customizable &&
-    ((product.personalization.required && !text) ||
-      text.length > product.personalization.maxLength)
-  )
-    return null;
-  const unitPriceCents = kit?.priceCents ?? variant.priceCents ?? product.basePriceCents;
+  const options = product.personalization.kitOptions;
+  const mode = input.personalizationMode;
+  if (options) {
+    if (!kit?.personalized || (mode !== "standard" && mode !== "personalized")) return null;
+  } else if (mode !== undefined) return null;
+
+  const text = input.personalization?.trim() || "";
+  const { acceptsText, requiresText } = getPersonalizationRules(product, mode);
+  if ((!acceptsText && text) || (requiresText && !text) || text.length > product.personalization.maxLength) return null;
+  const offer = kit && getKitOffer(kit, mode);
+  const unitPriceCents = offer?.priceCents ?? variant.priceCents ?? product.basePriceCents;
   if (unitPriceCents === null) return null;
   return {
     productId: product.id,
     product: {
       ...product,
       unitPriceCents,
-      shippingPackage: kit?.shippingPackage ?? product.shippingPackage,
+      shippingPackage: offer?.shippingPackage ?? product.shippingPackage,
       image: variant.image || product.image,
     },
     quantity: parsedQuantity,
     kitQuantity: kit?.quantity,
+    personalizationMode: mode,
+    personalizationModeLabel: mode === "personalized" ? options?.personalizedLabel : options?.standardLabel,
     color: variant.name,
     colorKey: variant.key,
     personalization: text || null,

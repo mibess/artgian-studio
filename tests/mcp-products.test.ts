@@ -277,6 +277,15 @@ describe("MCP remoto de produtos", () => {
     expect(read.kits).toEqual(kits);
     expect(read.status).toBe("active");
     await expect(updateProduct({ id: draft.id, version: read.version, changes: { kits: [] } }, identity)).rejects.toThrow("embalagem");
+    const kitOptions = { standardLabel: "GYM", personalizedLabel: "Personalizado" };
+    const offeredKits = kits.map(kit => ({ ...kit, personalized: { priceCents: kit.priceCents + 1000 } }));
+    await updateProduct(updateProductSchema.parse({
+      id: draft.id, version: read.version,
+      changes: { kits: offeredKits, personalization: { enabled: true, required: false, kitOptions } },
+    }), identity);
+    const updated = (await findEditableProducts(draft.id, identity)).product!;
+    expect(updated.kits).toEqual(offeredKits);
+    expect(updated.personalization?.kitOptions).toEqual(kitOptions);
   });
   it("o link permite apenas upload e deixa a foto disponível para a conexão correta", async () => {
     const link = await createUploadLink(identity), ticket = new URL(link.url).hash.slice(1);

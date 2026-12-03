@@ -1,13 +1,15 @@
 import { z } from "zod";
-import { getProductSelection, type ProductCatalog } from "./catalog";
+import { getProductSelection, PERSONALIZATION_MODES, type ProductCatalog } from "./catalog";
 
 export const MAX_CART_ITEMS = 30;
 export const MAX_ITEM_QUANTITY = 9;
+export const personalizationModeSchema = z.enum(PERSONALIZATION_MODES);
 const itemSchema = z.object({
   productId: z.string().max(80),
   color: z.string().max(40),
   quantity: z.number().int().min(1).max(MAX_ITEM_QUANTITY),
   kitQuantity: z.number().int().positive().optional(),
+  personalizationMode: personalizationModeSchema.optional(),
   personalization: z.string().trim().min(1).max(200).nullable().optional(),
 });
 export type CartItem = z.infer<typeof itemSchema>;
@@ -19,13 +21,16 @@ export function cartItemKey(item: CartItem) {
     item.color,
     item.personalization || null,
     item.kitQuantity ?? null,
+    item.personalizationMode ?? null,
   ]);
 }
 
-export function cartProductName({ product, kitQuantity }: CartSelection) {
-  return kitQuantity
-    ? `${product.name} · Kit com ${kitQuantity} ${kitQuantity === 1 ? "unidade" : "unidades"}`
-    : product.name;
+export function cartProductName({ product, kitQuantity, personalizationModeLabel }: CartSelection) {
+  return [
+    product.name,
+    kitQuantity && `Kit com ${kitQuantity} ${kitQuantity === 1 ? "unidade" : "unidades"}`,
+    personalizationModeLabel,
+  ].filter(Boolean).join(" · ");
 }
 
 /** Shared validation; prices and product details always come from the catalog. */
@@ -56,6 +61,7 @@ export function parseCart(
       color: selection.colorKey,
       quantity: selection.quantity,
       kitQuantity: selection.kitQuantity,
+      personalizationMode: selection.personalizationMode,
       personalization: selection.personalization,
     };
     const key = cartItemKey(item);
@@ -123,6 +129,7 @@ export function checkoutItems(
     color?: unknown;
     quantity?: unknown;
     kitQuantity?: unknown;
+    personalizationMode?: unknown;
     personalization?: unknown;
   },
   catalog: ProductCatalog,
@@ -135,6 +142,7 @@ export function checkoutItems(
         color: payload.color,
         quantity: payload.quantity,
         kitQuantity: payload.kitQuantity,
+        personalizationMode: payload.personalizationMode,
         personalization: payload.personalization || null,
       },
     ],

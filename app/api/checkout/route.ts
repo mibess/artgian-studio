@@ -35,6 +35,7 @@ type CheckoutPayload = {
   color?: string;
   quantity?: number;
   kitQuantity?: number;
+  personalizationMode?: unknown;
   personalization?: string;
   customerName?: string;
   customerEmail?: string;

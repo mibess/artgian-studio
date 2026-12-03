@@ -5,6 +5,7 @@ import Link from "next/link";
 import BrandHeader from "../components/BrandHeader";
 import CheckoutContents from "./CheckoutContents";
 import { getProductSelection } from "../../lib/catalog";
+import { personalizationModeSchema } from "../../lib/cart";
 import { getProductCatalog } from "../../lib/products/repository";
 import { getCustomerSession } from "../../lib/auth";
 import { listAddresses } from "../../lib/addresses/repository";
@@ -21,6 +22,7 @@ type CheckoutPageProps = {
     cor?: string;
     quantidade?: string;
     kit?: string;
+    modalidade?: string;
     personalizacao?: string;
   }>;
 };
@@ -31,6 +33,7 @@ function checkoutReturnTo(params: Awaited<CheckoutPageProps["searchParams"]>) {
   if (params.cor) query.set("cor", params.cor);
   if (params.quantidade) query.set("quantidade", params.quantidade);
   if (params.kit) query.set("kit", params.kit);
+  if (params.modalidade) query.set("modalidade", params.modalidade);
   if (params.personalizacao)
     query.set("personalizacao", params.personalizacao);
   const serialized = query.toString();
@@ -46,13 +49,15 @@ export default async function CheckoutPage({
     const next = checkoutReturnTo(params);
     redirect(`/login?next=${encodeURIComponent(next)}`);
   }
-  const selection = getProductSelection({
+  const mode = personalizationModeSchema.optional().safeParse(params.modalidade);
+  const selection = mode.success ? getProductSelection({
     productId: params.produto,
     color: params.cor,
     quantity: params.quantidade,
     kitQuantity: params.kit === undefined ? undefined : Number(params.kit),
+    personalizationMode: mode.data,
     personalization: params.personalizacao,
-  }, await getProductCatalog());
+  }, await getProductCatalog()) : null;
   const product = selection?.product ?? null;
   const contact = await getCustomerContact(session.user.id);
 
@@ -88,6 +93,7 @@ export default async function CheckoutPage({
                   color: selection.colorKey,
                   quantity: selection.quantity,
                   kitQuantity: selection.kitQuantity,
+                  personalizationMode: selection.personalizationMode,
                   personalization: selection.personalization,
                 }
               : null

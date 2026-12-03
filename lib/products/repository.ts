@@ -3,7 +3,7 @@ import { cache } from "react";
 import { asc } from "drizzle-orm";
 import { getDb } from "../../db";
 import { catalogProducts } from "../../db/schema";
-import type { Product, ProductCatalog, Storefront } from "../catalog";
+import { getKitPrices, type Product, type ProductCatalog, type Storefront } from "../catalog";
 import { storefrontSchema } from "./schema";
 import { fulfillmentSummary } from "../product-fulfillment";
 
@@ -120,13 +120,17 @@ export async function findConversationProduct(
 export function productConversationContext(row: CatalogRecord) {
   const p = toProduct(row);
   const fulfillment = p?.fulfillment ? fulfillmentSummary(p) : null;
-  const kits = p?.kits?.map(({ quantity, priceCents }) => ({ quantity, priceCents }));
+  const kitOptions = p?.personalization.kitOptions;
+  const kits = p?.kits?.map(({ quantity, priceCents, personalized }) => ({
+    quantity, priceCents,
+    ...(personalized && { personalizedPriceCents: personalized.priceCents }),
+  }));
   return {
     id: row.storeId || row.id,
     name: row.name,
     description: row.description,
     basePriceCents: kits?.length ? null : row.basePriceCents,
-    priceFromCents: kits?.length ? Math.min(...kits.map(kit => kit.priceCents)) : row.priceFromCents,
+    priceFromCents: p?.kits?.length ? Math.min(...p.kits.flatMap(getKitPrices)) : row.priceFromCents,
     pricingType: row.pricingType,
     productionTime: fulfillment
       ? `${fulfillment.label}. ${fulfillment.detail} O prazo de transporte depende do CEP.`
@@ -148,6 +152,7 @@ export function productConversationContext(row: CatalogRecord) {
     specifications: p?.presentation.specifications || [],
     technicalDetails: p?.technicalDetails || [],
     ...(kits?.length ? { kits } : {}),
+    ...(kitOptions ? { kitOptions: { ...kitOptions, personalizedTextRequired: true } } : {}),
     variants: p?.variants.map((v) => ({
       name: v.name,
       priceCents:

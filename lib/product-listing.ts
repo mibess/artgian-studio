@@ -1,4 +1,4 @@
-import { formatBrl, type Product } from "./catalog";
+import { formatBrl, getKitPrices, type Product } from "./catalog";
 
 // Shared by the header search (client) and the /produtos listing (server).
 
@@ -138,7 +138,7 @@ export function productPrice(product: Product) {
     return { prefix: "A partir de", value: formatBrl(cents), cents };
   }
   const prices = product.kits?.length
-    ? product.kits.map(kit => kit.priceCents)
+    ? product.kits.flatMap(getKitPrices)
     : product.variants.map((v) => v.priceCents ?? product.basePriceCents ?? 0);
   const cents = prices.length ? Math.min(...prices) : (product.basePriceCents ?? 0);
   return {

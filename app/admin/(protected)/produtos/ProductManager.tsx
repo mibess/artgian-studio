@@ -2,7 +2,7 @@
 import { useState, useRef } from "react";
 import type { ProductInput } from "../../../../lib/products/schema";
 import type { Storefront } from "../../../../lib/catalog";
-import { formatBrl } from "../../../../lib/catalog";
+import { formatBrl, getKitPrices } from "../../../../lib/catalog";
 import { fulfillmentSummary } from "../../../../lib/product-fulfillment";
 import {
   fieldClass as input, kitFields, packageFields, parseKits, parsePackage,
@@ -222,7 +222,7 @@ export function ProductManager({
       }
       if (storefront) {
         try {
-          if (hasKits || storefront.kits) storefront.kits = parseKits(kits);
+          if (hasKits || storefront.kits) storefront.kits = parseKits(kits, storefront.personalization.kitOptions);
           if (!hasKits && storefront.shippingPackage) storefront.shippingPackage = parsePackage(packageInputs);
         } catch (error) {
           setTab(0);
@@ -269,6 +269,7 @@ export function ProductManager({
     }
   }
   const s = draft?.storefront;
+  const kitOptions = s?.personalization.kitOptions;
   const technicalDetails = s?.technicalDetails ?? [];
   const shippingPackage = s?.shippingPackage;
   const fulfillmentPreview = draft ? fulfillmentSummary({ fulfillment: s?.fulfillment, productionTime: draft.productionTime }) : null;
@@ -292,7 +293,7 @@ export function ProductManager({
                 <strong className="block text-sm">{p.name}</strong>
                 <span className="mt-2 block text-xs text-[#718088]">
                   {p.storefront?.kits?.length
-                    ? `Kit a partir de ${formatBrl(Math.min(...p.storefront.kits.map(kit => kit.priceCents)))}`
+                    ? `Kit a partir de ${formatBrl(Math.min(...p.storefront.kits.flatMap(getKitPrices)))}`
                     : p.pricingType === "fixed"
                     ? formatBrl(p.basePriceCents || 0)
                     : p.pricingType === "from"
@@ -535,21 +536,86 @@ export function ProductManager({
                       <p className="text-xs leading-5 text-[#526873]">
                         Para cada quantidade de peças, informe o preço total, as medidas externas da caixa fechada e o peso do kit embalado.
                       </p>
+                      {hasKits && (
+                        <label className="block text-xs font-semibold text-[#526873]">
+                          Personalização dos kits
+                          <select
+                            className={input}
+                            value={kitOptions ? "versions" : !s.personalization.enabled ? "none" : s.personalization.required ? "required" : "optional"}
+                            onChange={event => {
+                              const mode = event.target.value;
+                              store({ personalization: {
+                                ...s.personalization,
+                                enabled: mode !== "none",
+                                required: mode === "required",
+                                kitOptions: mode === "versions" ? { standardLabel: "Padrão", personalizedLabel: "Personalizado" } : null,
+                              } });
+                            }}
+                          >
+                            <option value="none">Sem texto do cliente</option>
+                            <option value="optional">Texto opcional incluído no preço</option>
+                            <option value="required">Texto obrigatório em todos os kits</option>
+                            <option value="versions">Com ou sem texto, com preço por versão</option>
+                          </select>
+                        </label>
+                      )}
+                      {kitOptions && (
+                        <div className="grid gap-4 sm:grid-cols-2">
+                          <TextField
+                            label="Nome da versão sem texto do cliente"
+                            maxLength={80}
+                            value={kitOptions.standardLabel}
+                            onChange={standardLabel => store({ personalization: {
+                              ...s.personalization, kitOptions: { ...kitOptions, standardLabel },
+                            } })}
+                          />
+                          <TextField
+                            label="Nome da versão com texto obrigatório"
+                            maxLength={80}
+                            value={kitOptions.personalizedLabel}
+                            onChange={personalizedLabel => store({ personalization: {
+                              ...s.personalization, kitOptions: { ...kitOptions, personalizedLabel },
+                            } })}
+                          />
+                        </div>
+                      )}
                       {kits.map((kit, i) => (
                         <fieldset key={i} className="space-y-4 rounded-xl bg-[#f7f5ef] p-4">
                           <legend className="text-sm font-semibold">Kit {i + 1}</legend>
                           <div className="grid gap-4 sm:grid-cols-2">
                             <TextField label="Peças por kit" type="number" value={kit.quantity} onChange={quantity => updateKit(i, { quantity })} />
                             <label className="block text-xs font-semibold text-[#526873]">
-                              Preço total do kit (R$)
+                              {kitOptions ? `Preço total · ${kitOptions.standardLabel} (R$)` : "Preço total do kit (R$)"}
                               <input className={input} inputMode="decimal" value={kit.price} onChange={e => updateKit(i, { price: e.target.value })} />
                             </label>
                           </div>
                           <div>
-                            <p className="mb-2 text-xs font-bold text-[#193244]">Embalagem do kit</p>
+                            <p className="mb-2 text-xs font-bold text-[#193244]">{kitOptions ? `Embalagem · ${kitOptions.standardLabel}` : "Embalagem do kit"}</p>
                             <ProductPackageFields values={kit.shippingPackage} onChange={shippingPackage => updateKit(i, { shippingPackage })} />
                           </div>
-                          <button type="button" className="text-xs text-red-700" onClick={() => setKits(rows => rows.filter((_, j) => j !== i))}>
+                          {kitOptions && (
+                            <fieldset className="space-y-3 rounded-lg border border-[#dcded9] p-3">
+                              <legend className="px-1 text-xs font-bold text-[#193244]">{kitOptions.personalizedLabel}</legend>
+                              <label className="block text-xs font-semibold text-[#526873]">
+                                Preço total · {kitOptions.personalizedLabel} (R$)
+                                <input className={input} inputMode="decimal" value={kit.personalizedPrice} onChange={e => updateKit(i, { personalizedPrice: e.target.value })} />
+                              </label>
+                              <Check
+                                label="Usar embalagem diferente nessa versão"
+                                value={Boolean(kit.personalizedPackage)}
+                                onChange={checked => updateKit(i, { personalizedPackage: checked ? { ...kit.shippingPackage } : undefined })}
+                              />
+                              {kit.personalizedPackage && (
+                                <ProductPackageFields values={kit.personalizedPackage} onChange={personalizedPackage => updateKit(i, { personalizedPackage })} />
+                              )}
+                            </fieldset>
+                          )}
+                          <button type="button" className="text-xs text-red-700" onClick={() => {
+                            setKits(rows => rows.filter((_, j) => j !== i));
+                            if (kits.length === 1 && kitOptions) {
+                              store({ personalization: { ...s.personalization, enabled: false, required: false, kitOptions: null } });
+                            }
+                          }}>
                             Remover kit
                           </button>
                         </fieldset>
@@ -693,7 +759,11 @@ export function ProductManager({
                 >
                   Adicionar opção
                 </button>
-                <Check
+                {kitOptions ? (
+                  <p className="text-sm text-[#526873]">
+                    O texto do cliente é obrigatório na versão {kitOptions.personalizedLabel}. Edite as versões e os preços em Dados e venda.
+                  </p>
+                ) : <Check
                   label="Permitir texto personalizado"
                   value={s.personalization.enabled}
                   onChange={(enabled) =>
@@ -705,7 +775,7 @@ export function ProductManager({
                       },
                     })
                   }
-                />
+                />}
                 {s.personalization.enabled && (
                   <>
                     <TextField
@@ -730,7 +800,7 @@ export function ProductManager({
                         })
                       }
                     />
-                    <Check
+                    {!kitOptions && <Check
                       label="Personalização obrigatória"
                       value={s.personalization.required}
                       onChange={(required) =>
@@ -738,7 +808,7 @@ export function ProductManager({
                           personalization: { ...s.personalization, required },
                         })
                       }
-                    />
+                    />}
                   </>
                 )}
               </div>

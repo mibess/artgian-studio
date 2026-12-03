@@ -14,6 +14,7 @@ type QuotePayload = {
   color?: string;
   quantity?: number;
   kitQuantity?: number;
+  personalizationMode?: unknown;
   personalization?: string;
   postalCode?: string;
 };
