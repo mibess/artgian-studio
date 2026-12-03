@@ -76,8 +76,10 @@ test("cliente escolhe o kit, recalcula o frete do CEP e compra a quantidade sele
   await expect(card).toContainText("A partir de");
   await expect(card).toContainText("R$ 59,00 por kit");
   await card.click();
-  const kits = page.getByRole("combobox", { name: "Unidades por kit" });
-  await expect(kits).toHaveValue("20");
+  const kits = page.getByRole("group", { name: "Unidades por kit" });
+  const kit20 = kits.getByRole("radio", { name: "20 unidades", exact: true });
+  const kit30 = kits.getByRole("radio", { name: "30 unidades", exact: true });
+  await expect(kit20).toBeChecked();
   await expect(page.getByText("R$ 59,00 por kit", { exact: true })).toBeVisible();
   await page.getByLabel("Nome na peça").fill("Ana");
   await page.getByText("Branco", { exact: true }).click();
@@ -87,7 +89,9 @@ test("cliente escolhe o kit, recalcula o frete do CEP e compra a quantidade sele
   await expect(delivery).toContainText("R$ 15,00");
   const addButton = page.getByRole("button", { name: "Adicionar ao carrinho" });
   await addButton.click();
-  await kits.selectOption("30");
+  await kit20.press("ArrowRight");
+  await expect(kit30).toBeFocused();
+  await expect(kit30).toBeChecked();
   await expect(page.getByText("R$ 79,00 por kit", { exact: true })).toBeVisible();
   await expect(delivery).toContainText("R$ 24,00");
   await page.getByRole("button", { name: "Aumentar quantidade" }).click();
@@ -100,7 +104,7 @@ test("cliente escolhe o kit, recalcula o frete do CEP e compra a quantidade sele
   await expect(largeKit).toContainText("Ana");
 
   await page.goto(product.path);
-  await kits.selectOption("30");
+  await kit30.check();
   await page.getByLabel("Nome na peça").fill("Ana");
   await page.getByRole("button", { name: "Comprar personalizado" }).click();
   await expect(page).toHaveURL(/\/login\?next=/);
@@ -146,7 +150,7 @@ test("cliente escolhe GYM sem texto ou personalizado com texto no mesmo kit", as
   await expect(text).toHaveCount(0);
   await expect(add).toBeEnabled();
   await expect(delivery).toContainText("R$ 15,00");
-  await page.getByRole("combobox", { name: "Unidades por kit" }).selectOption("30");
+  await page.getByRole("radio", { name: "30 unidades", exact: true }).check();
   await expect(page.getByText("R$ 135,00 por kit", { exact: true })).toBeVisible();
   await personalized.check();
   await expect(page.getByText("R$ 165,00 por kit", { exact: true })).toBeVisible();

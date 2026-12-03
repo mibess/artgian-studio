@@ -67,20 +67,27 @@ export default function ProductPurchase({ product }: { product: Product }) {
   return (
     <div className="mt-9">
       {kit && (
-        <label className="mb-6 block text-sm font-semibold">
-          Unidades por kit
-          <select
-            value={kit.quantity}
-            onChange={event => setKitQuantity(Number(event.target.value))}
-            className="mt-2 block h-12 w-full rounded-xl border border-current/20 bg-white/70 px-3"
-          >
+        <fieldset className="mb-6">
+          <legend className="mb-2 text-sm font-semibold">Unidades por kit</legend>
+          <div className="flex flex-wrap gap-2">
             {product.kits?.map(option => (
-              <option key={option.quantity} value={option.quantity}>
-                {option.quantity} {option.quantity === 1 ? "unidade" : "unidades"}
-              </option>
+              <label key={option.quantity} className="relative">
+                <input
+                  type="radio"
+                  name="unidades-por-kit"
+                  value={option.quantity}
+                  checked={kit.quantity === option.quantity}
+                  onChange={() => setKitQuantity(option.quantity)}
+                  className="peer absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                />
+                <span className="flex min-h-11 min-w-14 items-center justify-center rounded-lg border border-current/25 bg-white/70 px-3 text-sm font-semibold tabular-nums peer-checked:border-[#193244] peer-checked:bg-[#193244] peer-checked:text-white peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[#193244]">
+                  {option.quantity}
+                  <span className="sr-only"> {option.quantity === 1 ? "unidade" : "unidades"}</span>
+                </span>
+              </label>
             ))}
-          </select>
-        </label>
+          </div>
+        </fieldset>
       )}
       {options && (
         <fieldset className="mb-6">
