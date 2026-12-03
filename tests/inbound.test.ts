@@ -70,6 +70,23 @@ describe("processamento inbound persistente", () => {
     expect(result.suggestedMessage).not.toMatch(/prazo|dias úteis/i);
   });
 
+  it("informa o menor preço de kit quando o produto é vendido por quantidade", async () => {
+    const { getCommercialDb } = await import("../src/db/commercial");
+    const { catalogProducts } = await import("../db/schema");
+    const { processInboundMessage } = await import("../src/features/conversations/process-inbound");
+    const { default: seed } = await import("../content/products/kit-natalino-trico.json");
+    const shippingPackage = seed.storefront.shippingPackage;
+    const kits = [{ quantity: 30, priceCents: 9000, shippingPackage }, { quantity: 20, priceCents: 6500, shippingPackage }];
+    await (await getCommercialDb()).insert(catalogProducts).values({
+      id: "catalog-test-kits", storeId: "chaveiro-em-kits", name: "Chaveiro em Kits", pricingType: "fixed",
+      active: true, basePriceCents: 500,
+      storefront: JSON.stringify({ ...seed.storefront, slug: "chaveiro-em-kits", kits }),
+    });
+    const result = await processInboundMessage({ externalMessageId: "external-price-kits", instagramUsername: "cliente.kits", text: "Quanto custa o Chaveiro em Kits?" });
+    expect(result.action).toBe("show_product");
+    expect(result.suggestedMessage).toContain("kits de Chaveiro em Kits custam a partir de R$ 65,00");
+  });
+
   it("envia um rascunho aprovado uma única vez", async () => {
     const [{ processInboundMessage }, { approveAndSendInstagramReply }, { getCommercialDb }, { messages }] = await Promise.all([
       import("../src/features/conversations/process-inbound"),

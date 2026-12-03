@@ -137,11 +137,13 @@ export function productPrice(product: Product) {
     const cents = product.priceFromCents || 0;
     return { prefix: "A partir de", value: formatBrl(cents), cents };
   }
-  const prices = product.variants.map((v) => v.priceCents ?? product.basePriceCents ?? 0);
+  const prices = product.kits?.length
+    ? product.kits.map(kit => kit.priceCents)
+    : product.variants.map((v) => v.priceCents ?? product.basePriceCents ?? 0);
   const cents = prices.length ? Math.min(...prices) : (product.basePriceCents ?? 0);
   return {
     prefix: new Set(prices).size > 1 ? "A partir de" : undefined,
-    value: formatBrl(cents),
+    value: product.kits?.length ? `${formatBrl(cents)} por kit` : formatBrl(cents),
     cents,
   };
 }

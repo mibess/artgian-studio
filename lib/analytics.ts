@@ -103,14 +103,18 @@ function canMeasure() {
 }
 
 /** Never copy URLs, form text, customization, contact details or order IDs. */
-export function analyticsItem(product: Product, quantity = 1, variantKey?: string) {
+export function analyticsItem(product: Product, quantity = 1, variantKey?: string, kitQuantity?: number) {
   const variant = product.variants.find((item) => item.key === variantKey);
-  const priceCents = variant?.priceCents ?? product.basePriceCents;
+  const kit = kitQuantity === undefined
+    ? product.kits?.[0]
+    : product.kits?.find(option => option.quantity === kitQuantity);
+  const priceCents = kit?.priceCents ?? variant?.priceCents ?? product.basePriceCents;
+  const variantName = [variant?.key, kit && `kit-${kit.quantity}`].filter(Boolean).join("/");
   return {
     item_id: product.id,
     item_name: product.name,
     item_category: product.category,
-    ...(variant ? { item_variant: variant.key } : {}),
+    ...(variantName ? { item_variant: variantName } : {}),
     ...(priceCents !== null ? { price: priceCents / 100 } : {}),
     quantity,
   };
@@ -128,8 +132,8 @@ function sendEvent(name: AnalyticsEvent, parameters: EventParameters = {}) {
   });
 }
 
-export function trackAddToCart(product: Product, quantity: number, variantKey: string) {
-  const item = analyticsItem(product, quantity, variantKey);
+export function trackAddToCart(product: Product, quantity: number, variantKey: string, kitQuantity?: number) {
+  const item = analyticsItem(product, quantity, variantKey, kitQuantity);
   sendEvent("add_to_cart", {
     currency: "BRL",
     ...(item.price !== undefined ? { value: item.price * quantity } : {}),

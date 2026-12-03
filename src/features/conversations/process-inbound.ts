@@ -1,4 +1,5 @@
 import { findConversationProduct, productConversationContext } from "../../../lib/products/repository";
+import { formatBrl } from "../../../lib/catalog";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import {
   auditLogs,
@@ -107,17 +108,19 @@ export async function processInboundMessage(input: InboundMessage) {
     .where(eq(commercialOrders.source, source));
   const intent = classifyIntent(input.text);
   const matchedProduct = await findConversationProduct(input.text);
-  const catalogTruth = evaluateCatalogTruth(matchedProduct ? productConversationContext(matchedProduct) : null);
+  const productFacts = matchedProduct ? productConversationContext(matchedProduct) : null;
+  const catalogTruth = evaluateCatalogTruth(productFacts);
   let decision = decideNextAction(intent);
-  if (intent === "asked_price" && matchedProduct && !catalogTruth.needsQuote) {
-    const priceCents =
-      matchedProduct.basePriceCents ?? matchedProduct.priceFromCents;
-    const prefix = matchedProduct.basePriceCents == null ? "a partir de " : "";
+  if (intent === "asked_price" && productFacts && !catalogTruth.needsQuote) {
+    const price = formatBrl(productFacts.basePriceCents ?? productFacts.priceFromCents ?? 0);
+    const prefix = productFacts.basePriceCents == null ? "a partir de " : "";
     decision = {
       intent,
       action: "show_product",
       reason: "Preço encontrado no catálogo verificado",
-      message: `O ${matchedProduct.name} sai ${prefix}por ${new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format((priceCents || 0) / 100)}. Você quer desse jeito ou pensou em alguma personalização?`,
+      message: productFacts.kits?.length
+        ? `Os kits de ${productFacts.name} custam a partir de ${price}. De quantas unidades você precisa?`
+        : `O ${productFacts.name} sai ${prefix}por ${price}. Você quer desse jeito ou pensou em alguma personalização?`,
       requiresHuman: false,
     };
   }

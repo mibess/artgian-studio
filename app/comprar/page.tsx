@@ -20,6 +20,7 @@ type CheckoutPageProps = {
     produto?: string;
     cor?: string;
     quantidade?: string;
+    kit?: string;
     personalizacao?: string;
   }>;
 };
@@ -29,6 +30,7 @@ function checkoutReturnTo(params: Awaited<CheckoutPageProps["searchParams"]>) {
   if (params.produto) query.set("produto", params.produto);
   if (params.cor) query.set("cor", params.cor);
   if (params.quantidade) query.set("quantidade", params.quantidade);
+  if (params.kit) query.set("kit", params.kit);
   if (params.personalizacao)
     query.set("personalizacao", params.personalizacao);
   const serialized = query.toString();
@@ -48,6 +50,7 @@ export default async function CheckoutPage({
     productId: params.produto,
     color: params.cor,
     quantity: params.quantidade,
+    kitQuantity: params.kit === undefined ? undefined : Number(params.kit),
     personalization: params.personalizacao,
   }, await getProductCatalog());
   const product = selection?.product ?? null;
@@ -84,6 +87,7 @@ export default async function CheckoutPage({
                   productId: selection.productId,
                   color: selection.colorKey,
                   quantity: selection.quantity,
+                  kitQuantity: selection.kitQuantity,
                   personalization: selection.personalization,
                 }
               : null

@@ -18,9 +18,10 @@ export const createProductSchema = z.object({
   name: z.string().min(2).max(200), slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(80),
   category: z.string().min(1).max(100), description: z.string().min(1).max(5000),
   technicalDetails: storefrontSchema.shape.technicalDetails.describe("Ficha técnica pública no final da página. Informe pares de característica e detalhe confirmados e use description para a descrição comercial."),
-  priceCents: z.number().int().positive().max(100_000_000).describe("Preço em centavos: R$ 55,00 = 5500."),
+  priceCents: z.number().int().positive().max(100_000_000).optional().describe("Preço em centavos. Nos produtos vendidos em kits, informe o preço total em cada kit."),
   imageIds: z.array(z.string().uuid()).min(1).max(10).describe("IDs de imagens já enviadas por esta conexão; primeira imagem é a capa. Sem imagem, não há cadastro."),
-  shippingPackage: storefrontSchema.shape.shippingPackage.describe("Medidas da embalagem e peso de envio em kg; obrigatório para publicar compra direta. Não inventar."),
+  shippingPackage: storefrontSchema.shape.shippingPackage.optional().describe("Medidas da embalagem e peso de envio em kg. Ao vender kits, informe a embalagem de cada kit."),
+  kits: storefrontSchema.shape.kits.describe("Opções de kit com quantidade de peças, preço total em centavos e embalagem do kit completo."),
   productionTime: z.string().max(500).default("").describe("Observação legada de produção, usada somente quando fulfillment não estiver configurado. Prefira fulfillment para disponibilidade e prazo de envio confirmados."),
   fulfillment: storefrontSchema.shape.fulfillment.describe("Disponibilidade e prazo máximo até envio após confirmação do pagamento: readyToShip indica pronta entrega; preparationDays é um inteiro de 0 a 365 dias úteis (mínimo 1 para sob encomenda). Transporte é calculado separadamente pelo CEP. Não invente valores; omita se não confirmados."),
   materials: z.array(z.string().max(200)).max(30).default([]),
@@ -29,7 +30,8 @@ export const createProductSchema = z.object({
   personalization: storefrontSchema.shape.personalization.optional(),
   variants: z.array(z.object({ key: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(40), name: z.string().min(1).max(80), swatches: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).min(1).max(2), imageId: z.string().uuid(), priceCents: z.number().int().positive().max(100_000_000).nullable().default(null) })).min(1).max(30).optional(),
   presentation: presentationSchema.omit({ media: true }).optional().describe("Para seguir uma página da loja, consulte get_product_templates e envie o template escolhido com as cores, todas as chaves de copy e os blocos adaptados à peça. Sem presentation o cadastro usa a página simples standard. Envie a galeria em imageIds."),
-});
+}).refine(input => input.priceCents !== undefined || Boolean(input.kits?.length), "Informe o preço do produto ou dos kits.")
+  .refine(input => input.shippingPackage !== undefined || Boolean(input.kits?.length), "Informe a embalagem do produto ou dos kits. Para um rascunho sem embalagem, envie null.");
 export const imageOwner = (identity: McpIdentity) => `mcp:${identity.connectionId}`;
 const editableFields = z.strictObject({
   name: createProductSchema.shape.name.optional(),
@@ -43,6 +45,7 @@ const editableFields = z.strictObject({
   aliases: productInputSchema.shape.aliases.optional(),
   verifiedClaims: productInputSchema.shape.verifiedClaims.optional(),
   shippingPackage: storefrontSchema.shape.shippingPackage.optional(),
+  kits: createProductSchema.shape.kits,
   personalization: storefrontSchema.shape.personalization.partial().strict().optional(),
   presentation: presentationSchema.omit({ media: true }).partial().strict().optional().describe("Ao trocar o layout, consulte get_product_templates e preencha as chaves de copy e os blocos usados pelo novo template. Para mudar apenas uma legenda, envie a chave correspondente."),
   coverImageId: z.string().uuid().optional().describe("Promove a imagem a capa e mantém as fotos anteriores."),
@@ -91,7 +94,7 @@ export async function findEditableProducts(query: string, identity: McpIdentity)
     technicalDetails: p.storefront?.technicalDetails ?? [],
     priceCents: p.basePriceCents ?? p.priceFromCents, productionTime: p.productionTime, fulfillment: p.storefront?.fulfillment ?? null, materials: p.materials,
     aliases: p.aliases, verifiedClaims: p.verifiedClaims, shippingPackage: p.storefront?.shippingPackage,
-    personalization: p.storefront?.personalization, presentation: p.storefront?.presentation, variants: p.storefront?.variants,
+    personalization: p.storefront?.personalization, presentation: p.storefront?.presentation, variants: p.storefront?.variants, kits: p.storefront?.kits,
   } };
 }
 
@@ -107,9 +110,12 @@ export async function updateProduct(input: z.infer<typeof updateProductSchema>, 
   const current = recordInput(row);
   const store = current.storefront;
   if (!store) throw new McpHttpError("Este produto precisa de uma página cadastrada no painel da loja.");
-  const { coverImageId, addImageIds, presentation, personalization, shippingPackage, fulfillment, technicalDetails, priceCents, ...fields } = input.changes;
+  const { coverImageId, addImageIds, presentation, personalization, shippingPackage, kits, fulfillment, technicalDetails, priceCents, ...fields } = input.changes;
   if (priceCents !== undefined && row.pricingType === "quote") throw new McpHttpError("Produtos sob orçamento exigem alterar o tipo de preço no painel.");
-  if (shippingPackage === null && store.purchasable) throw new McpHttpError("A compra direta exige embalagem e peso.");
+  const nextKits = kits ?? store.kits;
+  const nextPackage = shippingPackage === undefined ? store.shippingPackage : shippingPackage;
+  if (store.purchasable && (shippingPackage !== undefined || kits !== undefined) && !nextPackage && !nextKits?.length)
+    throw new McpHttpError("A compra direta exige embalagem e peso.");
 
   const media = [...store.presentation.media];
   const attached = new Set(media.map(image => image.src));
@@ -133,7 +139,7 @@ export async function updateProduct(input: z.infer<typeof updateProductSchema>, 
   const newPrice = row.pricingType === "from" ? { priceFromCents: priceCents } : { basePriceCents: priceCents };
   const body = {
     ...current, ...fields, ...(priceCents !== undefined ? newPrice : {}),
-    storefront: { ...store, shippingPackage: shippingPackage === undefined ? store.shippingPackage : shippingPackage,
+    storefront: { ...store, shippingPackage: nextPackage, kits: nextKits,
       fulfillment: fulfillment === undefined ? store.fulfillment : fulfillment,
       technicalDetails: technicalDetails ?? store.technicalDetails,
       personalization: { ...store.personalization, ...personalization },
@@ -179,18 +185,19 @@ export async function templates(identity: McpIdentity, options: { summaryOnly?: 
 export async function createProduct(input: z.infer<typeof createProductSchema>, identity: McpIdentity) {
   requireScope(identity, "products:write");
   if (input.publish) requireScope(identity, "products:publish");
-  if (input.publish && !input.shippingPackage) throw new McpHttpError("Informe as medidas da embalagem e o peso de envio antes de publicar.");
+  if (input.publish && !input.shippingPackage && !input.kits?.length) throw new McpHttpError("Informe as medidas da embalagem e o peso de envio antes de publicar.");
   const media = await Promise.all(input.imageIds.map(async id => ({ src: await ownedImage(id, imageOwner(identity)), alt: input.name })));
   const variants = input.variants ? await Promise.all(input.variants.map(async v => ({ key: v.key, name: v.name, swatches: v.swatches, priceCents: v.priceCents, image: await ownedImage(v.imageId, imageOwner(identity)) }))) : [{ key: "padrao", name: "Padrão", swatches: ["#193244"], image: media[0].src, priceCents: null }];
   const p = productInputSchema.parse({
     version: 0, name: input.name, category: input.category, description: input.description, active: input.publish,
-    pricingType: "fixed", basePriceCents: input.priceCents, priceFromCents: null, productionTime: input.productionTime, minimumQuantity: 1, maximumQuantity: 9,
+    pricingType: "fixed", basePriceCents: input.priceCents ?? null, priceFromCents: null, productionTime: input.productionTime, minimumQuantity: 1, maximumQuantity: 9,
     aliases: input.aliases, materials: input.materials, verifiedClaims: input.verifiedClaims, notes: "",
     storefront: { slug: input.slug, listed: input.publish, featured: false, purchasable: input.publish,
       variants,
+      kits: input.kits,
       fulfillment: input.fulfillment,
       technicalDetails: input.technicalDetails,
-      shippingPackage: input.shippingPackage, personalization: input.personalization || { enabled: false, required: false, maxLength: 18, label: "Nome na peça" },
+      shippingPackage: input.shippingPackage ?? null, personalization: input.personalization || { enabled: false, required: false, maxLength: 18, label: "Nome na peça" },
       presentation: { template: "standard", accent: "#b88a3b", background: "#f7f3ea", copy: {}, features: [], specifications: [], contactUrl: "", sections: [], ...input.presentation, media },
       seoTitle: `${input.name} | Artgian Studio`, seoDescription: input.description.slice(0, 500) },
   });
@@ -222,7 +229,7 @@ export async function publishProduct(id: string, version: number, identity: McpI
     const [row] = await tx.select().from(catalogProducts).where(eq(catalogProducts.id, id));
     if (!row) throw new McpHttpError("Produto não encontrado.", 404);
     const store = parseStorefront(row.storefront);
-    if (!store?.shippingPackage) throw new McpHttpError("Complete a embalagem e o peso no admin antes de publicar.");
+    if (!store || (!store.shippingPackage && !store.kits?.length)) throw new McpHttpError("Complete a embalagem e o peso no admin antes de publicar.");
     if (row.active && store.listed && store.purchasable) return { id, version: row.version, published: true, url: `${mcpOrigin()}/produtos/${store.slug}` };
     const p = productInputSchema.parse({ ...recordInput(row), version, active: true, storefront: { ...store, listed: true, purchasable: true } });
     const response = await saveProduct(JSON.stringify(p), imageOwner(identity), tx), body = await response.json();

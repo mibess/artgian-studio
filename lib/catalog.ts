@@ -4,6 +4,12 @@ export type ShippingPackage = {
   lengthCm: number;
   weightKg: number;
 };
+export type ProductKit = {
+  /** Number of pieces in one packaged kit. */
+  quantity: number;
+  priceCents: number;
+  shippingPackage: ShippingPackage;
+};
 export type ProductFulfillment = {
   readyToShip: boolean;
   /** Maximum business days between payment confirmation and dispatch. */
@@ -45,6 +51,7 @@ export type Storefront = {
   featured: boolean;
   purchasable: boolean;
   variants: ProductVariant[];
+  kits?: ProductKit[];
   shippingPackage: ShippingPackage | null;
   fulfillment?: ProductFulfillment | null;
   technicalDetails?: ProductTechnicalDetail[];
@@ -76,6 +83,7 @@ export type Product = {
   fulfillment?: ProductFulfillment | null;
   technicalDetails?: ProductTechnicalDetail[];
   variants: ProductVariant[];
+  kits?: ProductKit[];
   shippingPackage: ShippingPackage | null;
   customizable: boolean;
   personalization: Storefront["personalization"];
@@ -98,6 +106,7 @@ export function getProductSelection(
     productId?: string;
     color?: string;
     quantity?: number | string;
+    kitQuantity?: number;
     personalization?: string;
   },
   catalog: ProductCatalog,
@@ -110,8 +119,7 @@ export function getProductSelection(
     !product ||
     !product.active ||
     !product.purchasable ||
-    product.pricingType !== "fixed" ||
-    product.basePriceCents === null
+    product.pricingType !== "fixed"
   )
     return null;
   const parsedQuantity = Number(input.quantity ?? product.minimumQuantity);
@@ -125,6 +133,9 @@ export function getProductSelection(
     (v) => v.key === (input.color?.trim() || product.variants[0]?.key),
   );
   if (!variant) return null;
+  const kit = product.kits?.find((option) => option.quantity === input.kitQuantity);
+  if (!kit && (product.kits?.length || input.kitQuantity !== undefined)) return null;
+  if (!kit && product.basePriceCents === null) return null;
   if (!product.customizable && input.personalization?.trim()) return null;
   const text = product.customizable ? input.personalization?.trim() || "" : "";
   if (
@@ -133,15 +144,18 @@ export function getProductSelection(
       text.length > product.personalization.maxLength)
   )
     return null;
-  const unitPriceCents = variant.priceCents ?? product.basePriceCents;
+  const unitPriceCents = kit?.priceCents ?? variant.priceCents ?? product.basePriceCents;
+  if (unitPriceCents === null) return null;
   return {
     productId: product.id,
     product: {
       ...product,
       unitPriceCents,
+      shippingPackage: kit?.shippingPackage ?? product.shippingPackage,
       image: variant.image || product.image,
     },
     quantity: parsedQuantity,
+    kitQuantity: kit?.quantity,
     color: variant.name,
     colorKey: variant.key,
     personalization: text || null,

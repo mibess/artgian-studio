@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { Minus, Plus, ShoppingBag, Trash2 } from "lucide-react";
 import { useCart } from "../../lib/cart-store";
-import { cartItemKey } from "../../lib/cart";
+import { cartItemKey, cartProductName } from "../../lib/cart";
 import { formatBrl } from "../../lib/catalog";
 import ProductColorImage from "../components/ProductColorImage";
 import ProductAvailability from "../components/ProductAvailability";
@@ -38,9 +38,25 @@ export default function Cart() {
       </p>
     );
   if (!cart.items.length && !cart.invalidItems.length) return <EmptyCart />;
+  const pieceCount = cart.items.reduce(
+    (total, item) => total + item.quantity * (item.kitQuantity ?? 1),
+    0,
+  );
   return (
     <>
-      {cart.invalidItems.length > 0 && <div role="alert" className="mt-6 rounded-2xl bg-amber-50 p-5 text-sm text-amber-900"><p>Algumas opções mudaram ou estão indisponíveis. Remova-as e escolha novamente antes de comprar.</p>{cart.invalidItems.map(item => <div className="mt-3 flex items-center justify-between gap-4" key={cartItemKey(item)}><span>{item.productId} · {item.color}</span><button className="underline" onClick={() => cart.remove(cartItemKey(item))}>Remover opção indisponível</button></div>)}</div>}
+      {cart.invalidItems.length > 0 && (
+        <div role="alert" className="mt-6 rounded-2xl bg-amber-50 p-5 text-sm text-amber-900">
+          <p>Algumas opções mudaram ou estão indisponíveis. Remova-as e escolha novamente antes de comprar.</p>
+          {cart.invalidItems.map(item => (
+            <div className="mt-3 flex items-center justify-between gap-4" key={cartItemKey(item)}>
+              <span>{item.productId} · {item.color}{item.kitQuantity && ` · Kit com ${item.kitQuantity} un.`}</span>
+              <button className="underline" onClick={() => cart.remove(cartItemKey(item))}>
+                Remover opção indisponível
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
       {!cart.storageAvailable && (
         <p role="alert" className="mt-5 text-sm">
           Seu navegador não permite salvar o carrinho. Mantenha esta aba aberta
@@ -51,7 +67,8 @@ export default function Cart() {
         <div className="space-y-4">
           {cart.selections.map((selection, index) => {
             const key = cartItemKey(cart.items[index]);
-            const label = `${selection.product.name}, ${selection.color}${selection.personalization ? `, ${selection.personalization}` : ""}`;
+            const productName = cartProductName(selection);
+            const label = `${productName}, ${selection.color}${selection.personalization ? `, ${selection.personalization}` : ""}`;
             return (
               <article
                 key={key}
@@ -72,7 +89,7 @@ export default function Cart() {
                     href={selection.product.href}
                     className="font-serif text-xl sm:text-2xl"
                   >
-                    {selection.product.name}
+                    {productName}
                   </Link>
                   <p className="mt-1 text-xs text-[#647087]">
                     Cor: {selection.color}
@@ -83,7 +100,7 @@ export default function Cart() {
                     </p>
                   )}
                   <p className="mt-2 text-xs text-[#647087]">
-                    {formatBrl(selection.product.unitPriceCents)} por unidade
+                    {formatBrl(selection.product.unitPriceCents)} por {selection.kitQuantity ? "kit" : "unidade"}
                   </p>
                   <ProductAvailability product={selection.product} />
                   <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
@@ -91,7 +108,7 @@ export default function Cart() {
                       <button
                         type="button"
                         aria-label={`Diminuir quantidade de ${label}`}
-                        disabled={selection.quantity === 1}
+                        disabled={selection.quantity <= selection.product.minimumQuantity}
                         onClick={() =>
                           cart.setQuantity(key, selection.quantity - 1)
                         }
@@ -108,7 +125,7 @@ export default function Cart() {
                       <button
                         type="button"
                         aria-label={`Aumentar quantidade de ${label}`}
-                        disabled={selection.quantity === 9}
+                        disabled={selection.quantity >= selection.product.maximumQuantity}
                         onClick={() =>
                           cart.setQuantity(key, selection.quantity + 1)
                         }
@@ -145,8 +162,8 @@ export default function Cart() {
             Resumo do pedido
           </p>
           <p className="mt-5 text-sm text-white/65">
-            {cart.count}{" "}
-            {cart.count === 1 ? "peça escolhida" : "peças escolhidas"}
+            {pieceCount}{" "}
+            {pieceCount === 1 ? "peça escolhida" : "peças escolhidas"}
           </p>
           <div className="mt-6 flex justify-between border-y border-white/15 py-5">
             <span>Subtotal</span>

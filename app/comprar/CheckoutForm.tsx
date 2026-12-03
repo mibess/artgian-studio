@@ -4,7 +4,7 @@ import { FormEvent, useEffect, useEffectEvent, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Barcode, CreditCard, LockKeyhole, MapPin, Plus, QrCode, UserRound } from "lucide-react";
-import { cartSelections, type CartItem } from "../../lib/cart";
+import { cartProductName, cartSelections, type CartItem } from "../../lib/cart";
 import { formatCpf, formatPhone, hasFullName, isValidCpf } from "../../lib/brazil";
 import { formatBrl } from "../../lib/catalog";
 import { deliveryEstimate, fulfillmentSummary, preparationSummary } from "../../lib/product-fulfillment";
@@ -798,10 +798,10 @@ export default function CheckoutForm({
                 />
                 <div className="min-w-0 flex-1">
                   <h2 className="font-serif text-xl font-normal">
-                    {selection.product.name}
+                    {cartProductName(selection)}
                   </h2>
                   <p className="mt-1 text-xs text-white/65">
-                    Cor {selection.color} · Quantidade {selection.quantity}
+                    Cor {selection.color} · {selection.kitQuantity ? "Quantidade de kits" : "Quantidade"} {selection.quantity}
                   </p>
                   {selection.personalization && (
                     <p className="mt-1 break-words text-xs text-[#d8bc7b]">

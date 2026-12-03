@@ -13,6 +13,7 @@ type QuotePayload = {
   productId?: string;
   color?: string;
   quantity?: number;
+  kitQuantity?: number;
   personalization?: string;
   postalCode?: string;
 };

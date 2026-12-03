@@ -7,7 +7,7 @@ import { getDb } from "../../../db";
 import { orders } from "../../../db/schema";
 import { createOrReuseCheckoutOrder, saveCheckoutPreference } from "../../../lib/checkout-orders";
 import { digitsOnly, hasFullName, isValidCpf } from "../../../lib/brazil";
-import { cartSelections, checkoutItems } from "../../../lib/cart";
+import { cartProductName, cartSelections, checkoutItems } from "../../../lib/cart";
 import { getCustomerSession } from "../../../lib/auth";
 import {
   createCheckoutPreference,
@@ -34,6 +34,7 @@ type CheckoutPayload = {
   productId?: string;
   color?: string;
   quantity?: number;
+  kitQuantity?: number;
   personalization?: string;
   customerName?: string;
   customerEmail?: string;
@@ -243,7 +244,7 @@ export async function POST(request: Request) {
     const itemValues = selections.map((selection) => ({
       orderId: newOrderId,
       productId: selection.productId,
-      productName: selection.product.name,
+      productName: cartProductName(selection),
       shippingPackageSnapshot: JSON.stringify(selection.product.shippingPackage),
       color: selection.color,
       personalization: selection.personalization,
@@ -271,15 +272,7 @@ export async function POST(request: Request) {
       couponCode: prepared.couponCode,
       couponKind: prepared.couponKind,
       expiresAt: prepared.expiresAt,
-      items: selections.map((selection) => ({
-        productId: selection.productId,
-        productName: selection.product.name,
-      shippingPackageSnapshot: JSON.stringify(selection.product.shippingPackage),
-        color: selection.color,
-        personalization: selection.personalization,
-        quantity: selection.quantity,
-        unitPriceCents: selection.product.unitPriceCents,
-      })),
+      items: itemValues,
       shippingCents: shippingOption.priceCents,
       customerName,
       customerEmail,

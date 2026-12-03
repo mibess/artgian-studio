@@ -89,7 +89,7 @@ export function useCart() {
     add: (item: CartItem) => {
       writeCart(addCartItem(readCart(getSnapshot()), item, catalog));
       const product = catalog[item.productId];
-      if (product) trackAddToCart(product, item.quantity, item.color);
+      if (product) trackAddToCart(product, item.quantity, item.color, item.kitQuantity);
     },
     remove: (key: string) =>
       writeCart(

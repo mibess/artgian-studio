@@ -30,6 +30,7 @@ export function parseStorefront(value: string | null): Storefront | null {
 export function toProduct(row: CatalogRecord): Product | null {
   const s = parseStorefront(row.storefront);
   if (!s || !row.storeId) return null;
+  const kits = s.kits?.sort((a, b) => a.quantity - b.quantity);
   const legacy = [
     "dia-dos-pais",
     "bandeja-aurora",
@@ -47,7 +48,7 @@ export function toProduct(row: CatalogRecord): Product | null {
     href: legacy.includes(s.slug) ? `/${s.slug}` : `/produtos/${s.slug}`,
     image: s.presentation.media[0]?.src || "",
     alt: s.presentation.media[0]?.alt || row.name,
-    unitPriceCents: row.basePriceCents ?? row.priceFromCents ?? 0,
+    unitPriceCents: kits?.[0]?.priceCents ?? row.basePriceCents ?? row.priceFromCents ?? 0,
     basePriceCents: row.basePriceCents,
     priceFromCents: row.priceFromCents,
     pricingType: row.pricingType,
@@ -56,6 +57,7 @@ export function toProduct(row: CatalogRecord): Product | null {
     fulfillment: s.fulfillment ?? null,
     technicalDetails: s.technicalDetails,
     variants: s.variants,
+    kits,
     shippingPackage: s.shippingPackage,
     customizable: s.personalization.enabled,
     personalization: s.personalization,
@@ -118,12 +120,13 @@ export async function findConversationProduct(
 export function productConversationContext(row: CatalogRecord) {
   const p = toProduct(row);
   const fulfillment = p?.fulfillment ? fulfillmentSummary(p) : null;
+  const kits = p?.kits?.map(({ quantity, priceCents }) => ({ quantity, priceCents }));
   return {
     id: row.storeId || row.id,
     name: row.name,
     description: row.description,
-    basePriceCents: row.basePriceCents,
-    priceFromCents: row.priceFromCents,
+    basePriceCents: kits?.length ? null : row.basePriceCents,
+    priceFromCents: kits?.length ? Math.min(...kits.map(kit => kit.priceCents)) : row.priceFromCents,
     pricingType: row.pricingType,
     productionTime: fulfillment
       ? `${fulfillment.label}. ${fulfillment.detail} O prazo de transporte depende do CEP.`
@@ -144,10 +147,11 @@ export function productConversationContext(row: CatalogRecord) {
     verifiedClaims: parseStringList(row.verifiedClaims),
     specifications: p?.presentation.specifications || [],
     technicalDetails: p?.technicalDetails || [],
+    ...(kits?.length ? { kits } : {}),
     variants: p?.variants.map((v) => ({
       name: v.name,
       priceCents:
-        row.pricingType === "fixed"
+        row.pricingType === "fixed" && !kits?.length
           ? (v.priceCents ?? row.basePriceCents)
           : null,
     })),

@@ -124,6 +124,7 @@ export async function quoteProductShipping(input: {
   productId?: string;
   color?: string;
   quantity?: number | string;
+  kitQuantity?: number;
   personalization?: string;
   destinationPostalCode: string;
 }) {

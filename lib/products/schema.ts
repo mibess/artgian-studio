@@ -7,6 +7,20 @@ const imageUrl = z
     "Use um caminho de imagem da loja ou uma URL HTTPS.",
   );
 const cents = z.number().int().min(0).max(100_000_000);
+const shippingPackage = z.object({
+  widthCm: z.number().positive().max(300),
+  heightCm: z.number().positive().max(300),
+  lengthCm: z.number().positive().max(300),
+  weightKg: z.number().positive().max(100),
+});
+const kits = z.array(z.object({
+  quantity: z.number().int().positive(),
+  priceCents: cents.positive(),
+  shippingPackage,
+})).max(30).refine(
+  (options) => new Set(options.map((kit) => kit.quantity)).size === options.length,
+  "Cada kit precisa ter uma quantidade de peças diferente.",
+);
 const color = z
   .string()
   .regex(/^#[0-9a-fA-F]{6}$/, "Informe uma cor hexadecimal.");
@@ -82,14 +96,8 @@ export const storefrontSchema = z
         }),
       )
       .max(30),
-    shippingPackage: z
-      .object({
-        widthCm: z.number().positive().max(300),
-        heightCm: z.number().positive().max(300),
-        lengthCm: z.number().positive().max(300),
-        weightKg: z.number().positive().max(100),
-      })
-      .nullable(),
+    kits: kits.optional(),
+    shippingPackage: shippingPackage.nullable(),
     personalization: z.object({
       enabled: z.boolean(),
       required: z.boolean(),
@@ -146,7 +154,9 @@ export const productInputSchema = z
         code: "custom",
         message: "A quantidade mínima deve ser menor ou igual à máxima.",
       });
-    if (v.pricingType === "fixed" && v.basePriceCents === null)
+    if (v.storefront?.kits?.length && v.pricingType !== "fixed")
+      c.addIssue({ code: "custom", message: "Selecione preço fixo para vender kits por quantidade." });
+    if (v.pricingType === "fixed" && v.basePriceCents === null && !v.storefront?.kits?.length)
       c.addIssue({ code: "custom", message: "Informe o preço fixo." });
     if (v.pricingType === "from" && v.priceFromCents === null)
       c.addIssue({ code: "custom", message: "Informe o preço inicial." });

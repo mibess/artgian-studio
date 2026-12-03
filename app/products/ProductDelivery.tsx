@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { CheckCircle2, Clock3, Truck } from "lucide-react";
 import { formatBrl, type Product } from "../../lib/catalog";
 import type { CartItem } from "../../lib/cart";
@@ -25,6 +25,7 @@ export default function ProductDelivery({
 }) {
   const summary = fulfillmentSummary(product);
   const [postalCode, setPostalCode] = useState("");
+  const [quotedKitQuantity, setQuotedKitQuantity] = useState<number>();
   const StatusIcon = summary.readyToShip ? CheckCircle2 : Clock3;
 
   return (
@@ -61,7 +62,12 @@ export default function ProductDelivery({
         item={item}
         valid={valid}
         postalCode={postalCode}
-        onPostalCodeChange={setPostalCode}
+        recalculateKit={valid && item.kitQuantity !== undefined && quotedKitQuantity !== undefined && item.kitQuantity !== quotedKitQuantity}
+        onQuoteRequested={() => setQuotedKitQuantity(item.kitQuantity)}
+        onPostalCodeChange={value => {
+          setPostalCode(value);
+          setQuotedKitQuantity(undefined);
+        }}
       />
     </section>
   );
@@ -71,11 +77,15 @@ function DeliveryQuote({
   item,
   valid,
   postalCode,
+  recalculateKit,
+  onQuoteRequested,
   onPostalCodeChange,
 }: {
   item: CartItem;
   valid: boolean;
   postalCode: string;
+  recalculateKit: boolean;
+  onQuoteRequested: () => void;
   onPostalCodeChange: (value: string) => void;
 }) {
   const id = useId();
@@ -84,9 +94,14 @@ function DeliveryQuote({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  // A changed variant, quantity or personalization remounts this calculator.
-  // The CEP remains in the parent; obsolete requests and quotes are discarded.
-  useEffect(() => () => request.current?.abort(), []);
+  // A new selection remounts the calculator. Requote a different kit at the same CEP.
+  const quoteNewKit = useEffectEvent(() => {
+    if (recalculateKit) void calculate();
+  });
+  useEffect(() => {
+    quoteNewKit();
+    return () => request.current?.abort();
+  }, []);
 
   function changePostalCode(value: string) {
     request.current?.abort();
@@ -97,8 +112,7 @@ function DeliveryQuote({
     onPostalCodeChange(formatPostalCode(value));
   }
 
-  async function calculate(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function calculate() {
     if (!valid) {
       setError("Confira as opções e preencha a personalização antes de calcular.");
       return;
@@ -109,6 +123,7 @@ function DeliveryQuote({
       return;
     }
     request.current?.abort();
+    onQuoteRequested();
     const controller = new AbortController();
     request.current = controller;
     setLoading(true);
@@ -154,7 +169,7 @@ function DeliveryQuote({
 
   return (
     <div className="mt-4 border-t border-[#193244]/10 pt-4">
-      <form onSubmit={calculate} noValidate>
+      <form onSubmit={event => { event.preventDefault(); void calculate(); }} noValidate>
         <label htmlFor={id} className="flex items-center gap-2 text-xs font-semibold">
           <Truck size={16} aria-hidden="true" />
           Calcule quando chega no seu CEP

@@ -21,7 +21,21 @@ export async function saveProduct(raw: string, actor = "admin", transaction?: Pr
         { error: "O cadastro excede o tamanho permitido." },
         { status: 413 },
       );
-    const parsed = productInputSchema.safeParse(JSON.parse(raw));
+    const input = JSON.parse(raw);
+    const idField = productInputSchema.shape.id.safeParse(input?.id);
+    const db = transaction || await getDb();
+    const [existing] = idField.success && idField.data
+      ? await db.select().from(catalogProducts).where(eq(catalogProducts.id, idField.data)).limit(1)
+      : [];
+    const previous = parseStorefront(existing?.storefront || null);
+    // Older clients omit fields introduced after their release. Merge before
+    // validation so that kit-only products can still be saved without a base price.
+    if (previous && input?.storefront && typeof input.storefront === "object") {
+      for (const field of ["kits", "fulfillment", "technicalDetails"] as const) {
+        if (input.storefront[field] === undefined) input.storefront[field] = previous[field];
+      }
+    }
+    const parsed = productInputSchema.safeParse(input);
     if (!parsed.success)
       return Response.json(
         { error: parsed.error.issues.map((i) => i.message).join(" ") },
@@ -29,26 +43,11 @@ export async function saveProduct(raw: string, actor = "admin", transaction?: Pr
       );
     const p = parsed.data;
     await validateProductImages(p);
-    const db = transaction || await getDb();
-    const [existing] = p.id
-      ? await db
-          .select()
-          .from(catalogProducts)
-          .where(eq(catalogProducts.id, p.id))
-          .limit(1)
-      : [];
     if (p.id && !existing)
       return Response.json(
         { error: "Produto não encontrado." },
         { status: 404 },
       );
-    const previous = parseStorefront(existing?.storefront || null);
-    // Older clients do not send fulfillment. Preserve the confirmed promise;
-    // an explicit null is the only way to clear it while keeping the storefront.
-    if (p.storefront && p.storefront.fulfillment === undefined && previous?.fulfillment !== undefined)
-      p.storefront.fulfillment = previous.fulfillment;
-    if (p.storefront && p.storefront.technicalDetails === undefined && previous?.technicalDetails !== undefined)
-      p.storefront.technicalDetails = previous.technicalDetails;
     if (previous && p.storefront?.slug !== previous.slug)
       return Response.json(
         { error: "O endereço de produtos existentes deve ser preservado." },

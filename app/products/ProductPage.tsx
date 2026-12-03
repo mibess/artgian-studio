@@ -6,6 +6,7 @@ import FloatingWhatsApp from "../components/FloatingWhatsApp";
 import { getProductCatalog } from "../../lib/products/repository";
 import type { Product } from "../../lib/catalog";
 import ProductPurchase from "./ProductPurchase";
+import { ProductOptionsProvider } from "./ProductOptions";
 import { ProductPrice } from "./ProductPrice";
 import { productStructuredData, serializeStructuredData } from "../../lib/structured-data";
 import { SITE_URL } from "../../lib/site-url";
@@ -61,10 +62,12 @@ export async function ProductPage({ id }: { id: string }) {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: serializeStructuredData(productStructuredData(product)) }}
       />
-      <Template product={product}>
-        <ExtraSections product={product} />
-        <ProductTechnicalDetails details={product.technicalDetails} />
-      </Template>
+      <ProductOptionsProvider key={product.id} product={product}>
+        <Template product={product}>
+          <ExtraSections product={product} />
+          <ProductTechnicalDetails details={product.technicalDetails} />
+        </Template>
+      </ProductOptionsProvider>
       <FloatingWhatsApp />
     </>
   );

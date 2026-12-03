@@ -32,6 +32,15 @@ describe("public product structured data", () => {
       .not.toHaveProperty("offers");
   });
 
+  it("announces the price of the initially selected kit even without a base price", () => {
+    const data = productStructuredData({
+      ...product,
+      basePriceCents: null,
+      kits: [{ quantity: 20, priceCents: 5990, shippingPackage: product.shippingPackage! }],
+    })["@graph"][0];
+    expect(data).toMatchObject({ offers: { price: "59.90", priceCurrency: "BRL" } });
+  });
+
   it("deduplicates catalog images and resolves them to public URLs", () => {
     const images = productImages(product);
     expect(images).toContain(new URL(product.image, "https://www.artgian.com.br").href);

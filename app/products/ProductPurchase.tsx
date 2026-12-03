@@ -6,8 +6,10 @@ import { getProductSelection } from "../../lib/catalog";
 import AddToCartButton from "../components/AddToCartButton";
 import { announceProductColor } from "../components/ProductColorImage";
 import ProductDelivery from "./ProductDelivery";
+import { useProductOptions } from "./ProductOptions";
 export default function ProductPurchase({ product }: { product: Product }) {
-  const [color, setColor] = useState(product.variants[0]?.key || "");
+  const { variant, kit, setColor, setKitQuantity } = useProductOptions();
+  const color = variant?.key ?? "";
   const [quantity, setQuantity] = useState(product.minimumQuantity);
   const [name, setName] = useState("");
   const [pending, startTransition] = useTransition();
@@ -38,7 +40,8 @@ export default function ProductPurchase({ product }: { product: Product }) {
     productId: product.id,
     color,
     quantity,
-    personalization: product.customizable ? name.trim() : null,
+    ...(kit && { kitQuantity: kit.quantity }),
+    personalization: product.customizable ? name.trim() || null : null,
   };
   const valid = Boolean(
     getProductSelection(
@@ -53,11 +56,28 @@ export default function ProductPurchase({ product }: { product: Product }) {
       cor: color,
       quantidade: String(quantity),
     });
+    if (kit) query.set("kit", String(kit.quantity));
     if (product.customizable) query.set("personalizacao", name.trim());
     startTransition(() => router.push(`/comprar?${query}`));
   }
   return (
     <div className="mt-9">
+      {kit && (
+        <label className="mb-6 block text-sm font-semibold">
+          Unidades por kit
+          <select
+            value={kit.quantity}
+            onChange={event => setKitQuantity(Number(event.target.value))}
+            className="mt-2 block h-12 w-full rounded-xl border border-current/20 bg-white/70 px-3"
+          >
+            {product.kits?.map(option => (
+              <option key={option.quantity} value={option.quantity}>
+                {option.quantity} {option.quantity === 1 ? "unidade" : "unidades"}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <ProductDelivery product={product} item={item} valid={valid} />
       {product.customizable && (
         <label className="mb-6 block text-sm font-semibold">
@@ -126,8 +146,8 @@ export default function ProductPurchase({ product }: { product: Product }) {
           >
             −
           </button>
-          <output aria-live="polite" className="font-semibold">
-            {quantity}
+          <output aria-live="polite" className="whitespace-nowrap font-semibold">
+            {quantity}{kit && (quantity === 1 ? " kit" : " kits")}
           </output>
           <button
             type="button"
@@ -154,7 +174,7 @@ export default function ProductPurchase({ product }: { product: Product }) {
           <span aria-hidden="true">→</span>
         </button>
       </div>
-      <AddToCartButton item={item} disabled={!valid} />
+      <AddToCartButton key={kit?.quantity} item={item} disabled={!valid} />
     </div>
   );
 }

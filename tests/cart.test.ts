@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   addCartItem,
+  catalog,
   cartItemKey,
   cartSelections,
   checkoutItems,
   parseCart,
 } from "./fixtures/catalog";
 import { safeReturnTo } from "../lib/auth-redirect";
+import * as cart from "../lib/cart";
 const item = {
   productId: "organizador-arco",
   color: "rosa-marfim",
@@ -64,6 +66,22 @@ describe("store cart", () => {
     expect(checkoutItems(item)).toHaveLength(1);
     expect(checkoutItems({ ...item, items: null })).toBeNull();
     expect(checkoutItems({ ...item, items: [] })).toEqual([]);
+  });
+  it("preserves kit sizes in browser storage and rejects removed or unspecified kits at checkout", () => {
+    const product = catalog[item.productId];
+    const kits = [20, 30].map(quantity => ({
+      quantity, priceCents: 500 * quantity, shippingPackage: product.shippingPackage!,
+    }));
+    const kitCatalog = { [product.id]: { ...product, kits } };
+    const twenty = { ...item, kitQuantity: 20 };
+    const thirty = { ...item, kitQuantity: 30 };
+    const stored = cart.parseCart(JSON.parse(JSON.stringify([twenty, thirty])))!;
+    const merged = cart.addCartItem(stored, twenty, kitCatalog);
+    expect(merged.map(row => [row.kitQuantity, row.quantity])).toEqual([[20, 4], [30, 2]]);
+    expect(cart.checkoutItems(thirty, kitCatalog)?.[0].kitQuantity).toBe(30);
+    expect(cart.checkoutItems(item, kitCatalog)).toBeNull();
+    expect(cart.checkoutItems({ ...thirty, kitQuantity: 50 }, kitCatalog)).toBeNull();
+    expect(cart.checkoutItems(thirty, catalog)).toBeNull();
   });
 });
 describe("login return destination", () => {

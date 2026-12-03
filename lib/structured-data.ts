@@ -47,9 +47,10 @@ export function productStructuredData(product: Product) {
   // Match the initially selected variant and visible price on the page.
   // Quotes and starting prices are not concrete offers to buy at that price.
   const variant = product.variants[0];
-  const price = variant?.priceCents ?? product.basePriceCents;
+  const kit = product.kits?.[0];
+  const price = kit?.priceCents ?? variant?.priceCents ?? product.basePriceCents;
   const canOffer = product.active && product.purchasable &&
-    product.pricingType === "fixed" && product.basePriceCents !== null &&
+    product.pricingType === "fixed" && (kit || product.basePriceCents !== null) &&
     Boolean(variant) && price !== null && price > 0;
 
   return {

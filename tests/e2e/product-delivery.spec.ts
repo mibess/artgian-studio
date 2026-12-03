@@ -2,11 +2,13 @@ import { randomUUID } from "node:crypto";
 import { createClient } from "@libsql/client";
 import { test, expect, type APIRequestContext, type Route } from "@playwright/test";
 import { loginAdmin } from "./admin-login";
+import type { ProductKit } from "../../lib/catalog";
 
 async function createDeliveryProduct(
   request: APIRequestContext,
   fulfillment: { readyToShip: boolean; preparationDays: number } | null,
   personalized = false,
+  kits?: ProductKit[],
 ) {
   const slug = `prazo-e2e-${randomUUID().slice(0, 8)}`;
   const name = `Peça ${slug}`;
@@ -17,7 +19,7 @@ async function createDeliveryProduct(
     },
     data: {
       version: 0, name, category: "Decoração", description: "Peça de teste de prazo.",
-      active: true, pricingType: "fixed", basePriceCents: 5500, priceFromCents: null,
+      active: true, pricingType: "fixed", basePriceCents: kits ? null : 5500, priceFromCents: null,
       productionTime: "", minimumQuantity: 1, maximumQuantity: 9,
       aliases: [], materials: [], verifiedClaims: [], notes: "",
       storefront: {
@@ -26,7 +28,8 @@ async function createDeliveryProduct(
           { key: "preto", name: "Preto", swatches: ["#171717"], image: "/organizador-arco-capa.png", priceCents: null },
           { key: "branco", name: "Branco", swatches: ["#ffffff"], image: "/organizador-arco-capa.png", priceCents: null },
         ],
-        shippingPackage: { widthCm: 20, heightCm: 10, lengthCm: 20, weightKg: 0.5 },
+        kits,
+        shippingPackage: kits ? null : { widthCm: 20, heightCm: 10, lengthCm: 20, weightKg: 0.5 },
         personalization: { enabled: personalized, required: personalized, maxLength: 20, label: "Nome na peça" },
         presentation: {
           template: "standard", accent: "#b88a3b", background: "#f7f3ea", copy: {},
@@ -50,6 +53,60 @@ function quote(preparationDays: number | null, deliveryTimeDays = 2) {
     }],
   };
 }
+
+test("cliente escolhe o kit, recalcula o frete do CEP e compra a quantidade selecionada", async ({ page, request }) => {
+  const product = await createDeliveryProduct(request, null, true, [
+    { quantity: 30, priceCents: 7900, shippingPackage: { widthCm: 25, heightCm: 8, lengthCm: 28, weightKg: 0.5 } },
+    { quantity: 20, priceCents: 5900, shippingPackage: { widthCm: 18, heightCm: 4, lengthCm: 20, weightKg: 0.3 } },
+  ]);
+  await page.route("**/api/shipping/quote", route => {
+    const body = route.request().postDataJSON();
+    expect(body).toMatchObject({
+      postalCode: "01001000", items: [{ productId: product.slug, quantity: 1, color: "branco", personalization: "Ana" }],
+    });
+    const response = quote(null);
+    const kitQuantity = body.items[0].kitQuantity;
+    expect([20, 30]).toContain(kitQuantity);
+    response.options[0].priceCents = kitQuantity === 30 ? 2400 : 1500;
+    return route.fulfill({ json: response });
+  });
+  await page.goto(`/produtos?busca=${encodeURIComponent(product.name)}`);
+  const card = page.getByRole("link").filter({ hasText: product.name }).filter({ hasText: "Comprar" });
+  await expect(card).toContainText("A partir de");
+  await expect(card).toContainText("R$ 59,00 por kit");
+  await card.click();
+  const kits = page.getByRole("combobox", { name: "Unidades por kit" });
+  await expect(kits).toHaveValue("20");
+  await expect(page.getByText("R$ 59,00 por kit", { exact: true })).toBeVisible();
+  await page.getByLabel("Nome na peça").fill("Ana");
+  await page.getByText("Branco", { exact: true }).click();
+  await page.getByLabel("Calcule quando chega no seu CEP").fill("01001000");
+  await page.getByRole("button", { name: "Calcular entrega" }).click();
+  const delivery = page.getByRole("region", { name: "Entrega e disponibilidade" });
+  await expect(delivery).toContainText("R$ 15,00");
+  const addButton = page.getByRole("button", { name: "Adicionar ao carrinho" });
+  await addButton.click();
+  await kits.selectOption("30");
+  await expect(page.getByText("R$ 79,00 por kit", { exact: true })).toBeVisible();
+  await expect(delivery).toContainText("R$ 24,00");
+  await page.getByRole("button", { name: "Aumentar quantidade" }).click();
+  await addButton.click();
+  await page.getByRole("link", { name: "Ver carrinho" }).click();
+  const smallKit = page.getByRole("article").filter({ hasText: "Kit com 20 unidades" });
+  const largeKit = page.getByRole("article").filter({ hasText: "Kit com 30 unidades" });
+  await expect(smallKit).toContainText("R$ 59,00");
+  await expect(largeKit).toContainText("R$ 158,00");
+  await expect(largeKit).toContainText("Ana");
+
+  await page.goto(product.path);
+  await kits.selectOption("30");
+  await page.getByLabel("Nome na peça").fill("Ana");
+  await page.getByRole("button", { name: "Comprar personalizado" }).click();
+  await expect(page).toHaveURL(/\/login\?next=/);
+  const next = new URL(page.url()).searchParams.get("next")!;
+  const query = new URL(next, "http://127.0.0.1:3108").searchParams;
+  expect(Object.fromEntries(query)).toMatchObject({ produto: product.slug, kit: "30", quantidade: "1", personalizacao: "Ana" });
+});
 
 test("disponibilidade editada no admin aparece antes da compra, na vitrine e no carrinho", async ({ page, request }) => {
   test.setTimeout(60_000);

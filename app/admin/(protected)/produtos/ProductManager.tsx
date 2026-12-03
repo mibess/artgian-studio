@@ -1,9 +1,13 @@
 "use client";
 import { useState, useRef } from "react";
 import type { ProductInput } from "../../../../lib/products/schema";
-import type { ShippingPackage, Storefront } from "../../../../lib/catalog";
+import type { Storefront } from "../../../../lib/catalog";
 import { formatBrl } from "../../../../lib/catalog";
 import { fulfillmentSummary } from "../../../../lib/product-fulfillment";
+import {
+  fieldClass as input, kitFields, packageFields, parseKits, parsePackage,
+  ProductPackageFields, type KitFields,
+} from "./ProductPackageFields";
 const blankStore = (): Storefront => ({
   slug: "",
   listed: false,
@@ -61,21 +65,9 @@ const blank = (): ProductInput => ({
   notes: "",
   storefront: null,
 });
-const input =
-  "mt-1.5 w-full rounded-xl border border-[#dcded9] bg-white px-3 py-2.5 text-sm text-[#193244] outline-none focus:border-[#ee6e4f]";
 const button =
   "rounded-xl bg-[#193244] px-4 py-3 text-xs font-bold text-white disabled:opacity-50";
 const tabs = ["Dados e venda", "Variantes", "Página e imagens", "Ficha técnica", "Atendimento"];
-const shippingFields = [
-  { key: "lengthCm", label: "Comprimento (cm)", hint: "Lado mais longo da base da caixa." },
-  { key: "widthCm", label: "Largura (cm)", hint: "Lado mais curto da base da caixa." },
-  { key: "heightCm", label: "Altura (cm)", hint: "Da base até o topo da caixa." },
-  { key: "weightKg", label: "Peso total (kg)", hint: "Pese o pacote com o produto, a caixa e a proteção." },
-] as const;
-const shippingNumberFormat = new Intl.NumberFormat("pt-BR", {
-  useGrouping: false,
-  maximumSignificantDigits: 21,
-});
 
 function TextField({
   label,
@@ -150,9 +142,9 @@ export function ProductManager({
   const [products, setProducts] = useState(initialProducts);
   const [draftIds, setDraftIds] = useState(() => new Set(initialDraftIds));
   const [draft, setDraft] = useState<ProductInput | null>(null);
-  const [shippingEdits, setShippingEdits] = useState<
-    Partial<Record<keyof ShippingPackage, string>>
-  >({});
+  const [packageInputs, setPackageInputs] = useState(() => packageFields());
+  const [kits, setKits] = useState<KitFields[]>([]);
+  const hasKits = kits.length > 0;
   const [tab, setTab] = useState(0);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -165,7 +157,8 @@ export function ProductManager({
   }
   function edit(p: ProductInput) {
     setDraft(structuredClone(p));
-    setShippingEdits({});
+    setPackageInputs(packageFields(p.storefront?.shippingPackage ?? undefined));
+    setKits((p.storefront?.kits ?? []).map(kitFields));
     setTab(0);
     setMessage("");
     setError("");
@@ -186,6 +179,9 @@ export function ProductManager({
   function presentation(next: Partial<Storefront["presentation"]>) {
     if (draft?.storefront)
       store({ presentation: { ...draft.storefront.presentation, ...next } });
+  }
+  function updateKit(index: number, changes: Partial<KitFields>) {
+    setKits(rows => rows.map((row, i) => i === index ? { ...row, ...changes } : row));
   }
   async function uploadImage(file: File) {
     setUploading(true); setError("");
@@ -224,22 +220,14 @@ export function ProductManager({
         }
         storefront.technicalDetails = details;
       }
-      if (storefront?.shippingPackage) {
-        const shippingPackage = { ...storefront.shippingPackage };
-        for (const { key, label } of shippingFields) {
-          const rawValue = shippingEdits[key];
-          if (rawValue === undefined) continue;
-          const text = rawValue.trim();
-          const value = Number(text.replace(",", "."));
-          if (!/^(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(text) || !Number.isFinite(value) || value <= 0) {
-            setTab(0);
-            throw new Error(
-              `Informe um valor maior que zero no campo “${label}”. Use vírgula ou ponto para os decimais.`,
-            );
-          }
-          shippingPackage[key] = value;
+      if (storefront) {
+        try {
+          if (hasKits || storefront.kits) storefront.kits = parseKits(kits);
+          if (!hasKits && storefront.shippingPackage) storefront.shippingPackage = parsePackage(packageInputs);
+        } catch (error) {
+          setTab(0);
+          throw error;
         }
-        storefront.shippingPackage = shippingPackage;
       }
       const res = await fetch("/api/admin/products", {
         method: "POST",
@@ -303,7 +291,9 @@ export function ProductManager({
               >
                 <strong className="block text-sm">{p.name}</strong>
                 <span className="mt-2 block text-xs text-[#718088]">
-                  {p.pricingType === "fixed"
+                  {p.storefront?.kits?.length
+                    ? `Kit a partir de ${formatBrl(Math.min(...p.storefront.kits.map(kit => kit.priceCents)))}`
+                    : p.pricingType === "fixed"
                     ? formatBrl(p.basePriceCents || 0)
                     : p.pricingType === "from"
                       ? `A partir de ${formatBrl(p.priceFromCents || 0)}`
@@ -406,11 +396,11 @@ export function ProductManager({
                   }
                 >
                   <option value="fixed">Preço fixo</option>
-                  <option value="from">A partir de</option>
-                  <option value="quote">Sob orçamento</option>
+                  <option value="from" disabled={hasKits}>A partir de</option>
+                  <option value="quote" disabled={hasKits}>Sob orçamento</option>
                 </select>
               </label>
-              {draft.pricingType !== "quote" && (
+              {draft.pricingType !== "quote" && !hasKits && (
                 <TextField
                   type="number"
                   label={
@@ -447,13 +437,13 @@ export function ProductManager({
               <div className="grid gap-5 sm:grid-cols-2">
                 <TextField
                   type="number"
-                  label="Quantidade mínima"
+                  label={hasKits ? "Quantidade mínima de kits" : "Quantidade mínima"}
                   value={draft.minimumQuantity}
                   onChange={(v) => set("minimumQuantity", Number(v))}
                 />
                 <TextField
                   type="number"
-                  label="Quantidade máxima por item"
+                  label={hasKits ? "Quantidade máxima de kits por item" : "Quantidade máxima por item"}
                   value={draft.maximumQuantity}
                   onChange={(v) => set("maximumQuantity", Number(v))}
                 />
@@ -462,7 +452,8 @@ export function ProductManager({
                 label="Criar página na loja"
                 value={Boolean(s)}
                 onChange={(v) => {
-                  setShippingEdits({});
+                  setPackageInputs(packageFields());
+                  setKits([]);
                   set("storefront", v ? blankStore() : null);
                 }}
               />
@@ -538,51 +529,54 @@ export function ProductManager({
                     value={s.purchasable}
                     onChange={(v) => store({ purchasable: v })}
                   />
-                  <Check
+                  {draft.pricingType === "fixed" && (
+                    <section aria-labelledby="kits-heading" className="space-y-4 rounded-2xl border border-[#dcded9] p-4">
+                      <h3 id="kits-heading" className="text-sm font-bold">Kits por quantidade</h3>
+                      <p className="text-xs leading-5 text-[#526873]">
+                        Para cada quantidade de peças, informe o preço total, as medidas externas da caixa fechada e o peso do kit embalado.
+                      </p>
+                      {kits.map((kit, i) => (
+                        <fieldset key={i} className="space-y-4 rounded-xl bg-[#f7f5ef] p-4">
+                          <legend className="text-sm font-semibold">Kit {i + 1}</legend>
+                          <div className="grid gap-4 sm:grid-cols-2">
+                            <TextField label="Peças por kit" type="number" value={kit.quantity} onChange={quantity => updateKit(i, { quantity })} />
+                            <label className="block text-xs font-semibold text-[#526873]">
+                              Preço total do kit (R$)
+                              <input className={input} inputMode="decimal" value={kit.price} onChange={e => updateKit(i, { price: e.target.value })} />
+                            </label>
+                          </div>
+                          <div>
+                            <p className="mb-2 text-xs font-bold text-[#193244]">Embalagem do kit</p>
+                            <ProductPackageFields values={kit.shippingPackage} onChange={shippingPackage => updateKit(i, { shippingPackage })} />
+                          </div>
+                          <button type="button" className="text-xs text-red-700" onClick={() => setKits(rows => rows.filter((_, j) => j !== i))}>
+                            Remover kit
+                          </button>
+                        </fieldset>
+                      ))}
+                      <button type="button" className={button} disabled={kits.length >= 30} onClick={() => setKits(rows => [...rows, kitFields()])}>
+                        Adicionar kit
+                      </button>
+                    </section>
+                  )}
+                  {!hasKits && <Check
                     label="Embalagem de envio cadastrada"
                     value={Boolean(shippingPackage)}
                     onChange={(v) => {
-                      setShippingEdits({});
-                      store({
-                        shippingPackage: v
-                          ? {
-                              widthCm: 1,
-                              heightCm: 1,
-                              lengthCm: 1,
-                              weightKg: 0.1,
-                            }
-                          : null,
-                      });
+                      const pkg = v ? { widthCm: 1, heightCm: 1, lengthCm: 1, weightKg: 0.1 } : null;
+                      setPackageInputs(packageFields(pkg ?? undefined));
+                      store({ shippingPackage: pkg });
                     }}
-                  />
-                  {shippingPackage && (
-                    <fieldset className="grid gap-4 sm:grid-cols-2">
+                  />}
+                  {!hasKits && shippingPackage && (
+                    <fieldset className="space-y-4">
                       <legend className="mb-3 text-sm font-bold">
                         Medidas da embalagem para frete
                       </legend>
                       <p id="shipping-package-help" className="text-xs leading-5 text-[#526873] sm:col-span-2">
                         Meça por fora da caixa fechada, na posição de envio. Use vírgula ou ponto para os decimais, como 12,5 cm ou 0.35 kg.
                       </p>
-                      {shippingFields.map(({ key, label, hint }) => (
-                        <div key={key}>
-                          <label htmlFor={key} className="block text-xs font-semibold text-[#526873]">
-                            {label}
-                          </label>
-                          <input
-                            id={key}
-                            type="text"
-                            inputMode="decimal"
-                            className={input}
-                            value={shippingEdits[key] ?? shippingNumberFormat.format(shippingPackage[key])}
-                            onChange={(event) => {
-                              const value = event.currentTarget.value;
-                              setShippingEdits((previous) => ({ ...previous, [key]: value }));
-                            }}
-                            aria-describedby={`${key}-hint shipping-package-help`}
-                          />
-                          <p id={`${key}-hint`} className="mt-1.5 text-xs text-[#526873]">{hint}</p>
-                        </div>
-                      ))}
+                      <ProductPackageFields values={packageInputs} onChange={setPackageInputs} showHints />
                     </fieldset>
                   )}
                 </>
@@ -624,7 +618,7 @@ export function ProductManager({
                           }
                         />
                       ))}
-                      <TextField
+                      {!hasKits && <TextField
                         type="number"
                         label="Preço da opção (R$, vazio usa o preço do produto)"
                         value={v.priceCents === null ? "" : v.priceCents / 100}
@@ -646,7 +640,7 @@ export function ProductManager({
                             ),
                           })
                         }
-                      />
+                      />}
                       <TextField
                         label="Cores da amostra (hexadecimal, separadas por vírgula)"
                         value={v.swatches.join(", ")}

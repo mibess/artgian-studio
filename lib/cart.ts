@@ -7,6 +7,7 @@ const itemSchema = z.object({
   productId: z.string().max(80),
   color: z.string().max(40),
   quantity: z.number().int().min(1).max(MAX_ITEM_QUANTITY),
+  kitQuantity: z.number().int().positive().optional(),
   personalization: z.string().trim().min(1).max(200).nullable().optional(),
 });
 export type CartItem = z.infer<typeof itemSchema>;
@@ -17,7 +18,14 @@ export function cartItemKey(item: CartItem) {
     item.productId,
     item.color,
     item.personalization || null,
+    item.kitQuantity ?? null,
   ]);
+}
+
+export function cartProductName({ product, kitQuantity }: CartSelection) {
+  return kitQuantity
+    ? `${product.name} · Kit com ${kitQuantity} ${kitQuantity === 1 ? "unidade" : "unidades"}`
+    : product.name;
 }
 
 /** Shared validation; prices and product details always come from the catalog. */
@@ -47,6 +55,7 @@ export function parseCart(
       productId: selection.productId,
       color: selection.colorKey,
       quantity: selection.quantity,
+      kitQuantity: selection.kitQuantity,
       personalization: selection.personalization,
     };
     const key = cartItemKey(item);
@@ -87,12 +96,13 @@ export function addCartItem(
 ): CartItem[] {
   const incoming = parseCart([item], catalog)?.[0];
   if (!incoming)
-    throw new Error("Confira a cor, a quantidade e a personalização.");
+    throw new Error("Confira as opções do produto, a quantidade e a personalização.");
   const key = cartItemKey(incoming);
   const existing = items.find((entry) => cartItemKey(entry) === key);
-  if (existing && existing.quantity + incoming.quantity > MAX_ITEM_QUANTITY) {
+  const maximum = Math.min(MAX_ITEM_QUANTITY, catalog[incoming.productId].maximumQuantity);
+  if (existing && existing.quantity + incoming.quantity > maximum) {
     throw new Error(
-      "Você pode adicionar até 9 unidades da mesma peça e personalização.",
+      `Você pode adicionar até ${maximum} ${incoming.kitQuantity ? "kits" : "unidades"} da mesma opção e personalização.`,
     );
   }
   if (!existing && items.length >= MAX_CART_ITEMS)
@@ -112,6 +122,7 @@ export function checkoutItems(
     productId?: unknown;
     color?: unknown;
     quantity?: unknown;
+    kitQuantity?: unknown;
     personalization?: unknown;
   },
   catalog: ProductCatalog,
@@ -123,6 +134,7 @@ export function checkoutItems(
         productId: payload.productId,
         color: payload.color,
         quantity: payload.quantity,
+        kitQuantity: payload.kitQuantity,
         personalization: payload.personalization || null,
       },
     ],

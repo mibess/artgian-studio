@@ -266,6 +266,18 @@ describe("MCP remoto de produtos", () => {
     const published = await createProduct(product("publish-direct", true), identity);
     expect(published.published).toBe(true);
   });
+  it("publica um produto com preço e embalagem por kit e permite editar as opções", async () => {
+    const kit = { quantity: 20, priceCents: 3000, shippingPackage: { widthCm: 12, heightCm: 5, lengthCm: 18, weightKg: 0.2 } };
+    const input = createProductSchema.parse({ ...product("chaveiro-kits"), priceCents: undefined, shippingPackage: undefined, kits: [kit] });
+    const draft = await createProduct(input, identity);
+    const published = await publishProduct(draft.id, draft.version, identity);
+    const kits = [kit, { ...kit, quantity: 30, priceCents: 4000, shippingPackage: { ...kit.shippingPackage, weightKg: 0.3 } }];
+    await updateProduct(updateProductSchema.parse({ id: draft.id, version: published.version, changes: { kits } }), identity);
+    const read = (await findEditableProducts(draft.id, identity)).product!;
+    expect(read.kits).toEqual(kits);
+    expect(read.status).toBe("active");
+    await expect(updateProduct({ id: draft.id, version: read.version, changes: { kits: [] } }, identity)).rejects.toThrow("embalagem");
+  });
   it("o link permite apenas upload e deixa a foto disponível para a conexão correta", async () => {
     const link = await createUploadLink(identity), ticket = new URL(link.url).hash.slice(1);
     await expect(authenticate(new Request(origin, { headers: { authorization: `Bearer ${ticket}` } }))).rejects.toThrow("expirada");

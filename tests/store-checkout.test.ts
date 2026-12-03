@@ -1,5 +1,10 @@
-vi.mock("../lib/products/repository", async (original) => { const actual=await original<typeof import("../lib/products/repository")>(); return {...actual,getProductCatalog: async () => (await import("./fixtures/catalog")).catalog}; });
+vi.mock("../lib/products/repository", async (original) => {
+  const actual = await original<typeof import("../lib/products/repository")>();
+  return { ...actual, getProductCatalog: vi.fn(async () => (await import("./fixtures/catalog")).catalog) };
+});
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { getProductCatalog } from "../lib/products/repository";
+import { catalog } from "./fixtures/catalog";
 const mock = vi.hoisted(() => ({
   batch: vi.fn(),
   values: vi.fn(),
@@ -195,6 +200,38 @@ describe("multi-item checkout", () => {
       payment.items.map((item: { unit_price: number }) => item.unit_price),
     ).toEqual([54.9, 17.9]);
     expect(payment.shipments.cost).toBe(15);
+  });
+  it("quotes each kit's package and keeps its size, price and kit count in the order and payment", async () => {
+    const product = catalog[items[0].productId];
+    const kits = [
+      { quantity: 20, priceCents: 11800, shippingPackage: { widthCm: 12, heightCm: 5, lengthCm: 18, weightKg: 0.4 } },
+      { quantity: 30, priceCents: 16200, shippingPackage: { widthCm: 15, heightCm: 8, lengthCm: 22, weightKg: 0.6 } },
+    ];
+    vi.mocked(getProductCatalog).mockResolvedValueOnce({
+      [product.id]: { ...product, basePriceCents: null, shippingPackage: null, kits },
+    });
+    const response = await POST(request({
+      ...payload,
+      items: [
+        { ...items[0], kitQuantity: 20, quantity: 2 },
+        { ...items[0], kitQuantity: 30, quantity: 1, priceCents: 1, shippingPackage: kits[0].shippingPackage },
+      ],
+    }));
+    expect(response.status).toBe(201);
+    expect(JSON.parse(mock.fetch.mock.calls[0][1].body).products).toMatchObject([
+      { quantity: 2, width: 12, height: 5, length: 18, weight: 0.4 },
+      { quantity: 1, width: 15, height: 8, length: 22, weight: 0.6 },
+    ]);
+    expect(mock.values.mock.calls[0][0]).toMatchObject({ subtotalCents: 39800 });
+    const saved = mock.values.mock.calls[1][0];
+    for (const [index, kit] of kits.entries()) {
+      const name = `${product.name} · Kit com ${kit.quantity} unidades`;
+      expect(saved[index]).toMatchObject({ productName: name, unitPriceCents: kit.priceCents, quantity: index === 0 ? 2 : 1 });
+      expect(JSON.parse(saved[index].shippingPackageSnapshot)).toEqual(kit.shippingPackage);
+      expect(JSON.parse(mock.fetch.mock.calls[1][1].body).items[index]).toMatchObject({
+        title: name, unit_price: kit.priceCents / 100, quantity: saved[index].quantity,
+      });
+    }
   });
   it("rejects checkout without an authenticated account", async () => {
     mock.session.mockResolvedValue(null);

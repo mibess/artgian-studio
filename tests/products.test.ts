@@ -271,4 +271,42 @@ describe("single product catalog", () => {
     expect((await save(clear)).status).toBe(200);
     expect((await getProductCatalog())["organizador-arco"].technicalDetails).toEqual([]);
   });
+  it("saves complete kits and uses the selected kit price and packed weight", async () => {
+    const { getProductCatalog } = await import("../lib/products/repository");
+    const product = await input();
+    const store = product.storefront!;
+    const small = { quantity: 20, priceCents: 7300, shippingPackage: { widthCm: 15, heightCm: 5, lengthCm: 18, weightKg: 0.35 } };
+    const large = { quantity: 30, priceCents: 10200, shippingPackage: { widthCm: 22, heightCm: 8, lengthCm: 25, weightKg: 0.6 } };
+    product.active = true;
+    product.basePriceCents = null;
+    store.shippingPackage = null;
+    for (const invalid of [
+      small,
+      { ...large, quantity: 1.5 },
+      { ...large, priceCents: 0 },
+      { ...large, shippingPackage: { ...large.shippingPackage, weightKg: 0 } },
+    ]) {
+      store.kits = [small, invalid];
+      expect((await save(product)).status).toBe(400);
+    }
+    store.kits = [large, small];
+    expect((await save(product)).status).toBe(200);
+    const legacyEdit = await input();
+    delete legacyEdit.storefront!.kits;
+    expect((await save(legacyEdit)).status).toBe(200);
+    const catalog = await getProductCatalog();
+    expect(catalog[store.slug].kits).toEqual([small, large]);
+    const selection = { productId: store.slug, color: store.variants[1].key, quantity: 2 };
+    expect(getProductSelection(selection, catalog)).toBeNull();
+    expect(getProductSelection({ ...selection, kitQuantity: 25 }, catalog)).toBeNull();
+    expect(getProductSelection({ ...selection, kitQuantity: 30 }, catalog)).toMatchObject({
+      quantity: 2, kitQuantity: 30, subtotalCents: 20400,
+      product: { shippingPackage: large.shippingPackage, unitPriceCents: large.priceCents },
+    });
+    const clear = await input();
+    clear.storefront!.kits = [];
+    clear.basePriceCents = 1000;
+    expect((await save(clear)).status).toBe(200);
+    expect(getProductSelection({ ...selection, kitQuantity: 20 }, await getProductCatalog())).toBeNull();
+  });
 });
