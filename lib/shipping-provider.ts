@@ -4,6 +4,20 @@ export const SHIPPING_PROVIDERS = ["melhor_envio", "super_frete"] as const;
 
 export type ShippingProvider = (typeof SHIPPING_PROVIDERS)[number];
 
+export function isShippingCoveredByCoupon(order: {
+  couponKind: string | null;
+  shippingCents: number;
+  discountCents: number;
+}) {
+  return order.couponKind === "shipping" && order.shippingCents > 0 && order.discountCents === order.shippingCents;
+}
+
+export function parseConfirmedLabelPrice(value: FormDataEntryValue | null) {
+  if (typeof value !== "string" || !/^\d+$/.test(value)) return undefined;
+  const cents = Number(value);
+  return Number.isSafeInteger(cents) && cents > 0 ? cents : undefined;
+}
+
 export type ShippingVolume = {
   height: number;
   width: number;

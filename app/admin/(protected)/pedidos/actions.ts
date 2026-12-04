@@ -10,10 +10,12 @@ import { fulfillmentStep } from "../../../../lib/fulfillment-status";
 import { FulfillmentError, fulfillmentUpdateSchema, updateOrderFulfillment } from "../../../../lib/order-fulfillment";
 import { runShippingLabelAction } from "../../../../lib/order-shipping-label";
 import { setOrderTestMark } from "../../../../lib/order-test-mark";
+import { parseConfirmedLabelPrice } from "../../../../lib/shipping-provider";
 
 export type OrderActionState = {
   ok: boolean;
   message: string;
+  confirmationPriceCents?: number;
   /** Fresh copy of the order, so the panel stays correct even if it left the current queue. */
   order?: AdminOrder | null;
   at: number;
@@ -61,7 +63,14 @@ export async function updateShippingLabel(_previous: OrderActionState, formData:
   const { orderId } = target;
   const intent = String(formData.get("intent") ?? "");
   if (!["create", "generate", "sync"].includes(intent)) return fail("Ação inválida.");
-  const result = await runShippingLabelAction(orderId, intent, { recipientName: String(formData.get("recipientName") ?? "") });
+  const price = intent === "create" ? formData.get("confirmedPriceCents") : null;
+  const confirmedPriceCents = parseConfirmedLabelPrice(price);
+  if (price !== null && confirmedPriceCents === undefined)
+    return fail("Valor de confirmação inválido. Abra o pedido novamente.");
+  const result = await runShippingLabelAction(orderId, intent, {
+    recipientName: String(formData.get("recipientName") ?? ""),
+    confirmedPriceCents,
+  });
   revalidatePath("/admin/pedidos");
   return { ...result, order: await getAdminOrder(orderId), at: Date.now() };
 }

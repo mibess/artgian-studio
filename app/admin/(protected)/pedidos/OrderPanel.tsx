@@ -8,6 +8,7 @@ import {
 import { formatBrl } from "../../../../lib/catalog";
 import { fulfillmentSteps, type FulfillmentStatus } from "../../../../lib/fulfillment-status";
 import { orderSituation, paymentStatus, type AdminOrder } from "../../../../lib/admin-order-view";
+import { isShippingCoveredByCoupon } from "../../../../lib/shipping-provider";
 import { saveFulfillment, updateShippingLabel, updateTestMark, type OrderActionState } from "./actions";
 import { Badge, CopyButton, Feedback, Section } from "./ui";
 
@@ -314,6 +315,8 @@ function LabelSection({ order, onOrderChange }: { order: AdminOrder; onOrderChan
   const { label, shipping, customer } = order;
   const stage = label.state === "ready" ? 3 : label.state === "bought" ? 2 : 1;
   const service = [shipping.company, shipping.service].filter(Boolean).join(" · ") || "Serviço não informado";
+  const coveredByCoupon = shipping.superFrete && isShippingCoveredByCoupon(order.totals);
+  const confirmationPriceCents = coveredByCoupon ? state?.confirmationPriceCents ?? order.totals.shippingCents : undefined;
   const busy = (value: typeof intent) => pending && intent === value;
 
   return (
@@ -366,9 +369,10 @@ function LabelSection({ order, onOrderChange }: { order: AdminOrder; onOrderChan
 
         {label.state === "to-buy" && (
           <BuyLabel
-            key={state?.at ?? 0}
+            key={coveredByCoupon ? order.id : state?.at ?? 0}
             order={order}
             service={service}
+            confirmationPriceCents={confirmationPriceCents}
             pending={busy("create")}
             disabled={pending}
             onConfirm={() => setIntent("create")}
@@ -411,10 +415,12 @@ function LabelSection({ order, onOrderChange }: { order: AdminOrder; onOrderChan
   );
 }
 
-function BuyLabel({ order, service, pending, disabled, onConfirm, canceled, needsName }: {
+function BuyLabel({ order, service, confirmationPriceCents, pending, disabled, onConfirm, canceled, needsName }: {
   order: AdminOrder; service: string; pending: boolean; disabled: boolean; onConfirm: () => void; canceled: boolean; needsName: boolean;
+  confirmationPriceCents?: number;
 }) {
   const [confirming, setConfirming] = useState(false);
+  const [recipientName, setRecipientName] = useState(order.customer.name);
   const environment = order.shipping.sandbox ? " (sandbox)" : "";
   return (
     <div className="space-y-3">
@@ -423,15 +429,18 @@ function BuyLabel({ order, service, pending, disabled, onConfirm, canceled, need
         <label className="block text-xs font-semibold text-[#415967]">
           Nome e sobrenome do destinatário
           <span className="block font-normal text-[#8a979d]">A transportadora exige o nome completo.</span>
-          <input name="recipientName" defaultValue={order.customer.name} required minLength={3} maxLength={120} autoComplete="off" pattern=".*\S+\s+\S+.*" title="Informe nome e sobrenome" className={`${fieldClass} h-11`} />
+          <input name="recipientName" value={recipientName} onChange={event => setRecipientName(event.target.value)} required minLength={3} maxLength={120} autoComplete="off" pattern=".*\S+\s+\S+.*" title="Informe nome e sobrenome" className={`${fieldClass} h-11`} />
         </label>
       )}
       {confirming ? (
         <div role="group" aria-label="Confirmar compra da etiqueta" className="rounded-xl border border-[#193244]/15 bg-[#f8f7f3] p-3.5">
           <p className="text-sm leading-6 text-[#193244]">
             Comprar etiqueta <strong className="font-semibold">{service}</strong> na {order.shipping.providerName}{environment}
-            {order.totals.shippingCents ? <> por <strong className="font-semibold">{formatBrl(order.totals.shippingCents)}</strong></> : null}?
+            {confirmationPriceCents !== undefined
+              ? <> por até <strong className="font-semibold">{formatBrl(confirmationPriceCents)}</strong></>
+              : order.totals.shippingCents ? <> por <strong className="font-semibold">{formatBrl(order.totals.shippingCents)}</strong></> : null}?
           </p>
+          {confirmationPriceCents !== undefined && <input type="hidden" name="confirmedPriceCents" value={confirmationPriceCents} />}
           <div className="mt-3 flex flex-wrap gap-2">
             <button type="submit" name="intent" value="create" onClick={onConfirm} disabled={disabled} className={primaryButton}>
               {pending ? <><span className="ui-spinner" aria-hidden="true" /> Comprando…</> : "Confirmar compra"}

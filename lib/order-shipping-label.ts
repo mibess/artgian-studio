@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { getDb } from "../db";
 import { orderItems, orders } from "../db/schema";
 import { hasFullName } from "./brazil";
-import type { ShippingPackage } from "./catalog";
+import { formatBrl, type ShippingPackage } from "./catalog";
 import { getProductCatalog } from "./products/repository";
 import {
   calculateProviderCartShipping,
@@ -12,9 +12,10 @@ import {
   resolveShippingProvider,
 } from "./shipping";
 import { syncSuperFreteLabelCancellation } from "./super-frete-label-sync";
+import { isShippingCoveredByCoupon } from "./shipping-provider";
 import { TEST_ORDER_BLOCKED } from "./order-test-mark";
 
-export type ShippingLabelResult = { ok: boolean; message: string };
+export type ShippingLabelResult = { ok: boolean; message: string; confirmationPriceCents?: number };
 
 const done = (message: string): ShippingLabelResult => ({ ok: true, message });
 const failed = (message: string): ShippingLabelResult => ({ ok: false, message: message.slice(0, 280) });
@@ -26,7 +27,7 @@ const failed = (message: string): ShippingLabelResult => ({ ok: false, message: 
 export async function runShippingLabelAction(
   orderId: string,
   action: string,
-  input: { recipientName?: string } = {},
+  input: { recipientName?: string; confirmedPriceCents?: number } = {},
 ): Promise<ShippingLabelResult> {
   const db = await getDb();
   const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
@@ -71,8 +72,19 @@ export async function runShippingLabelAction(
       const options = await calculateProviderCartShipping({ destinationPostalCode: order.postalCode, items: lines }, provider);
       const selectedOption = options.find(option => option.serviceId === order.shippingServiceId);
       if (!selectedOption) return failed("A modalidade de entrega não está mais disponível.");
-      if (order.shippingCents !== 0 && selectedOption.priceCents !== order.shippingCents) {
-        return failed(`O custo atual da etiqueta é ${selectedOption.priceCents / 100} e difere do valor pago pelo cliente.`);
+      if (provider === "super_frete" && isShippingCoveredByCoupon(order)) {
+        const confirmed = input.confirmedPriceCents;
+        const limit = confirmed !== undefined && Number.isSafeInteger(confirmed) && confirmed > 0
+          ? confirmed : order.shippingCents;
+        if (selectedOption.priceCents > limit) {
+          return {
+            ok: false,
+            confirmationPriceCents: selectedOption.priceCents,
+            message: `A cotação da etiqueta subiu de ${formatBrl(limit)} para ${formatBrl(selectedOption.priceCents)}. Confirme o novo valor para comprar.`,
+          };
+        }
+      } else if (order.shippingCents !== 0 && selectedOption.priceCents !== order.shippingCents) {
+        return failed(`A etiqueta custa ${formatBrl(selectedOption.priceCents)}. O frete cotado no pedido foi ${formatBrl(order.shippingCents)}.`);
       }
 
       if (recipientName !== order.customerName) {
