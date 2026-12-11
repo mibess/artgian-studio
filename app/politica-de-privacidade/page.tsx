@@ -7,7 +7,7 @@ export const metadata: Metadata = {
     "Saiba como a Artgian Studio coleta, utiliza, armazena e protege dados pessoais.",
 };
 
-const LAST_UPDATED = "16 de novembro de 2026";
+const LAST_UPDATED = "11 de dezembro de 2026";
 
 export default function PrivacyPolicyPage() {
   return (
@@ -178,9 +178,18 @@ export default function PrivacyPolicyPage() {
         <p>
           Não enviamos ao Analytics nomes personalizados nas peças, mensagens,
           dados de pedidos, e-mail, telefone ou endereço. As páginas de acesso,
-          conta, administração e pagamento ficam fora dessa medição. Parâmetros
-          de endereço e fragmentos de links também não são enviados. Não usamos
+          conta, administração e pagamento ficam fora dessa medição. Em um link
+          de campanha, o Analytics pode receber a origem reconhecida, como
+          “chatgpt.com”. Removemos os demais parâmetros e fragmentos. Não usamos
           esses cookies para publicidade personalizada.
+        </p>
+        <p>
+          Com a mesma permissão, a Artgian registra a origem da visita e a hora
+          de entrada. Identificamos a origem pela marcação do link ou pelo site que
+          encaminhou você. Usamos um identificador aleatório de visita com
+          validade de 30 minutos na aba. Se você iniciar um pedido nesse período,
+          vinculamos o pedido à visita para medir quantas compras foram pagas
+          e o valor vendido por origem. Esse vínculo fica na loja.
         </p>
         <p>
           Ao aceitar, identificadores de cookies e informações técnicas de
@@ -192,7 +201,7 @@ export default function PrivacyPolicyPage() {
           . Você pode recusar sem impedir compras ou atendimento e revogar sua
           permissão pelo botão “Preferências de cookies” nas páginas públicas.
           Ao revogar, interrompemos novas medições e removemos os cookies do
-          Analytics acessíveis neste site.
+          Analytics acessíveis neste site e o identificador de visita da aba.
         </p>
       </LegalSection>
     </LegalPage>

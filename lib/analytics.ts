@@ -1,6 +1,8 @@
 import { getKitOffer, type PersonalizationMode, type Product, type ProductCatalog } from "./catalog";
+import { checkoutVisitId, clearTrafficVisit, syncTrafficVisit } from "./traffic-visit-client";
 
-export const ANALYTICS_CONSENT_KEY = "artgian:analytics-consent:v1";
+export const ANALYTICS_CONSENT_KEY = "artgian:analytics-consent:v2";
+const PREVIOUS_CONSENT_KEY = "artgian:analytics-consent:v1";
 export const ANALYTICS_CONSENT_EVENT = "artgian:analytics-consent-change";
 export const GA_MEASUREMENT_ID = /^G-[A-Z0-9]+$/.test(
   process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID || "",
@@ -47,7 +49,9 @@ export function readAnalyticsConsent(): Consent | null {
   if (typeof window === "undefined") return null;
   try {
     const value = window.localStorage.getItem(ANALYTICS_CONSENT_KEY);
-    return value === "accepted" || value === "rejected" ? value : null;
+    if (value === "accepted" || value === "rejected") return value;
+    // The earlier notice covered only Google Analytics. Honor existing refusals.
+    return window.localStorage.getItem(PREVIOUS_CONSENT_KEY) === "rejected" ? "rejected" : null;
   } catch {
     return memoryConsent;
   }
@@ -66,7 +70,10 @@ export function saveAnalyticsConsent(consent: Consent) {
 
 export function subscribeAnalyticsConsent(callback: () => void) {
   const onStorage = (event: StorageEvent) => {
-    if (event.key === null || event.key === ANALYTICS_CONSENT_KEY) callback();
+    if (event.key === null || event.key === ANALYTICS_CONSENT_KEY) {
+      if (event.newValue !== "accepted") disableAnalytics();
+      callback();
+    }
   };
   window.addEventListener("storage", onStorage);
   window.addEventListener(ANALYTICS_CONSENT_EVENT, callback);
@@ -77,7 +84,9 @@ export function subscribeAnalyticsConsent(callback: () => void) {
 }
 
 export function disableAnalytics() {
-  if (typeof window === "undefined" || !GA_MEASUREMENT_ID) return;
+  if (typeof window === "undefined") return;
+  clearTrafficVisit();
+  if (!GA_MEASUREMENT_ID) return;
   window[`ga-disable-${GA_MEASUREMENT_ID}`] = true;
   lastPage = "";
   // Remove Analytics cookies both at the host and parent domain scopes.
@@ -91,6 +100,10 @@ export function disableAnalytics() {
       }
     }
   }
+}
+
+export function checkoutTrafficVisitId() {
+  return checkoutVisitId(() => readAnalyticsConsent() === "accepted");
 }
 
 function canMeasure() {
@@ -121,13 +134,13 @@ export function analyticsItem(product: Product, quantity = 1, variantKey?: strin
   };
 }
 
-function sendEvent(name: AnalyticsEvent, parameters: EventParameters = {}) {
+function sendEvent(name: AnalyticsEvent, parameters: EventParameters = {}, pageLocation?: string) {
   if (!canMeasure() || !window.gtag || !initialized) return;
   const page = analyticsPage(window.location.pathname, catalog)!;
   window.gtag("event", name, {
     ...parameters,
     send_to: GA_MEASUREMENT_ID,
-    page_location: `${window.location.origin}${page.path}`,
+    page_location: pageLocation ?? `${window.location.origin}${page.path}`,
     page_title: page.title,
     page_referrer: previousPage,
   });
@@ -165,14 +178,18 @@ export function trackContactClick(href: string) {
  * must also be disabled in the GA4 stream: all allowed events are explicit here. */
 export function syncAnalyticsPage(products: ProductCatalog) {
   catalog = products;
-  if (!canMeasure()) {
-    if (typeof window !== "undefined" && GA_MEASUREMENT_ID) {
+  if (typeof window === "undefined") return;
+  const page = analyticsPage(window.location.pathname, catalog);
+  const campaign = syncTrafficVisit(Boolean(page), readAnalyticsConsent());
+  if (!page || !canMeasure()) {
+    if (GA_MEASUREMENT_ID) {
       window[`ga-disable-${GA_MEASUREMENT_ID}`] = true;
     }
     lastPage = "";
     return;
   }
-  const page = analyticsPage(window.location.pathname, catalog)!;
+  const publicUrl = `${window.location.origin}${page.path}`;
+  const pageLocation = campaign ? `${publicUrl}?utm_source=${encodeURIComponent(campaign)}` : publicUrl;
   window[`ga-disable-${GA_MEASUREMENT_ID}`] = false;
   if (!initialized) {
     window.dataLayer = window.dataLayer || [];
@@ -200,20 +217,20 @@ export function syncAnalyticsPage(products: ProductCatalog) {
       allow_google_signals: false,
       allow_ad_personalization_signals: false,
       cookie_expires: 60 * 60 * 24 * 180,
-      page_location: `${window.location.origin}${page.path}`,
+      page_location: pageLocation,
       page_referrer: previousPage,
       page_title: page.title,
     });
     initialized = true;
   }
   if (lastPage === page.path) return;
-  // Global values also keep library-generated engagement metadata free of queries.
+  // Library-generated engagement uses the same sanitized location as page views.
   window.gtag!("set", {
-    page_location: `${window.location.origin}${page.path}`,
+    page_location: pageLocation,
     page_referrer: previousPage,
     page_title: page.title,
   });
-  sendEvent("page_view");
+  sendEvent("page_view", {}, pageLocation);
   if (page.product) {
     const item = analyticsItem(page.product);
     sendEvent("view_item", {

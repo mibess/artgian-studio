@@ -1,8 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 
-// Enable explicitly with NEXT_PUBLIC_GA_MEASUREMENT_ID=G-TEST123456.
-// Requests to Google are intercepted: this never sends test traffic to GA4.
-test.skip(!process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID, "Analytics is disabled without a measurement ID");
+// Use a fresh consent choice for the analytics flows, including the upgrade from v1.
+test.use({ storageState: { cookies: [], origins: [] } });
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("artgian:recess-notice:2026", "seen"));
+});
 
 async function analyticsEvents(page: Page) {
   return page.evaluate(() =>
@@ -11,6 +13,7 @@ async function analyticsEvents(page: Page) {
 }
 
 test("analytics requires opt-in, sanitizes navigation and stops after revocation", async ({ page }) => {
+  test.skip(!process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID, "Google Analytics requires a measurement ID");
   let scriptRequests = 0;
   await page.route("https://www.googletagmanager.com/gtag/js?*", async (route) => {
     scriptRequests++;
@@ -47,13 +50,45 @@ test("analytics requires opt-in, sanitizes navigation and stops after revocation
   expect(scriptRequests).toBe(1);
 });
 
+test("a tagged store visit is registered once and a second tab can revoke consent", async ({ page, context }) => {
+  await context.route("https://www.googletagmanager.com/**", route => route.abort());
+  await page.addInitScript(() => localStorage.setItem("artgian:analytics-consent:v1", "accepted"));
+  const receipts: string[] = [];
+  page.on("request", request => {
+    if (new URL(request.url()).pathname === "/api/analytics/visits") receipts.push(request.postData()!);
+  });
+  await page.goto("/porta-incenso-samurai?utm_source=chatgpt.com&private=private-text");
+  const allow = page.getByRole("button", { name: "Permitir estatísticas", exact: true });
+  await expect(allow).toBeVisible();
+  expect(receipts).toHaveLength(0);
+  const registration = page.waitForResponse(response => new URL(response.url()).pathname === "/api/analytics/visits");
+  await allow.click();
+  const receipt = await registration;
+  expect(receipt.ok()).toBe(true);
+  expect(await receipt.request().headerValue("referer")).toBe(new URL(page.url()).origin + "/");
+  expect(JSON.parse(receipts[0])).toEqual({ id: expect.stringMatching(/^[\da-f-]{36}$/), source: "chatgpt" });
+  const visitKey = "artgian:traffic-visit:v1";
+  await expect.poll(() => page.evaluate(key => JSON.parse(sessionStorage.getItem(key) ?? "null")?.recorded, visitKey)).toBe(true);
+  await page.goto("/produtos");
+  await expect(page.getByRole("button", { name: "Preferências de cookies" })).toBeVisible();
+  expect(receipts).toHaveLength(1);
+
+  const secondTab = await context.newPage();
+  await secondTab.goto("/produtos");
+  await secondTab.getByRole("button", { name: "Preferências de cookies" }).click();
+  await secondTab.getByRole("button", { name: "Apenas essenciais" }).click();
+  await expect.poll(() => page.evaluate(key => sessionStorage.getItem(key), visitKey)).toBeNull();
+  expect(receipts).toHaveLength(1);
+});
+
 test("an opted-in visitor never loads Google on a private page", async ({ page }) => {
+  test.skip(!process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID, "Google Analytics requires a measurement ID");
   let scriptRequests = 0;
   await page.route("https://www.googletagmanager.com/**", async (route) => {
     scriptRequests++;
     await route.abort();
   });
-  await page.addInitScript(() => localStorage.setItem("artgian:analytics-consent:v1", "accepted"));
+  await page.addInitScript(() => localStorage.setItem("artgian:analytics-consent:v2", "accepted"));
   await page.goto("/login?next=%2Fcomprar&email=private@example.com");
   await expect(page.getByLabel("E-mail", { exact: true })).toBeVisible();
   expect(scriptRequests).toBe(0);
@@ -63,7 +98,7 @@ test("an opted-in visitor never loads Google on a private page", async ({ page }
 test("an existing opt-in keeps cookie preferences closed throughout hydration", async ({ page }) => {
   await page.route("https://www.googletagmanager.com/**", (route) => route.abort());
   await page.addInitScript(() => {
-    localStorage.setItem("artgian:analytics-consent:v1", "accepted");
+    localStorage.setItem("artgian:analytics-consent:v2", "accepted");
     const selector = "[data-cookie-consent-panel]";
     new MutationObserver((records) => {
       for (const record of records) {

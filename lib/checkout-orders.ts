@@ -1,7 +1,9 @@
 import "server-only";
-import { and, desc, eq } from "drizzle-orm";
+import { and, between, desc, eq, sql } from "drizzle-orm";
+import { z } from "zod";
 import type { getDb } from "../db";
-import { coupons, orderItems, orders, paymentAttempts } from "../db/schema";
+import { coupons, orderItems, orders, orderTraffic, paymentAttempts, trafficVisits } from "../db/schema";
+import { TRAFFIC_VISIT_MS } from "./traffic-sources";
 import { canRetryPayment } from "./payment-types";
 import { calculateDiscount, CouponError, couponCodeSchema, releaseOrderCoupon, reserveCoupon, type Coupon } from "./coupons";
 
@@ -56,6 +58,7 @@ export async function createOrReuseCheckoutOrder(
   draft: Order,
   items: Item[],
   rawCouponCode?: unknown,
+  trafficVisitId?: unknown,
 ): Promise<CheckoutOrderResult> {
   if (!draft.userId) throw new Error("O pedido precisa de um cliente autenticado.");
   const shipping = { provider: draft.shippingProvider ?? null, priceCents: draft.shippingCents };
@@ -157,6 +160,18 @@ export async function createOrReuseCheckoutOrder(
       } : {}),
     });
     await tx.insert(orderItems).values(items);
+    const visitId = z.uuidv4().safeParse(trafficVisitId);
+    if (visitId.success) {
+      const now = Date.now();
+      await tx.insert(orderTraffic).select(
+        tx.select({ orderId: sql<string>`${draft.id}`.as("order_id"), visitId: trafficVisits.id })
+          .from(trafficVisits)
+          .where(and(
+            eq(trafficVisits.id, visitId.data),
+            between(trafficVisits.createdAt, new Date(now - TRAFFIC_VISIT_MS).toISOString(), new Date(now).toISOString()),
+          )),
+      );
+    }
     return {
       kind: "created", orderId: draft.id, discountCents,
       couponCode: coupon?.code, couponKind: coupon?.kind, expiresAt: paymentExpiresAt ?? coupon?.expiresAt ?? null,

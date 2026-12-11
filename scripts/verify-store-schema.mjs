@@ -5,6 +5,28 @@ import { pathToFileURL } from "node:url";
 
 const digest = value => createHash("sha256").update(value).digest("hex");
 
+export async function verifyTrafficSchema(connection) {
+  const checkTable = async (table, key, fields) => {
+    const columns = (await connection.execute(`PRAGMA table_info(${table})`)).rows;
+    if (!fields.every(name => columns.some(row => row.name === name && row.type === "TEXT" &&
+      Number(row.notnull) === 1 && Number(row.pk) === Number(name === key)))) {
+      throw new Error(`Tabela de origens ausente ou inválida: ${table}.`);
+    }
+  };
+  await checkTable("traffic_visits", "id", ["id", "source", "created_at"]);
+  await checkTable("order_traffic", "order_id", ["order_id", "visit_id"]);
+  const references = (await connection.execute("PRAGMA foreign_key_list(order_traffic)")).rows;
+  for (const [column, table] of [["order_id", "orders"], ["visit_id", "traffic_visits"]]) {
+    if (!references.some(row => row.from === column && row.table === table && row.to === "id" && row.on_delete === "CASCADE")) {
+      throw new Error(`Referência de atribuição do pedido inválida: ${column}.`);
+    }
+  }
+  for (const [name, column] of [["traffic_visits_created_at_idx", "created_at"], ["order_traffic_visit_idx", "visit_id"]]) {
+    const index = (await connection.execute(`PRAGMA index_info(${name})`)).rows;
+    if (index.length !== 1 || index[0].name !== column) throw new Error(`Índice de origens inválido: ${name}.`);
+  }
+}
+
 export async function verifyShippingCouponSchema(connection) {
   const coupons = (await connection.execute("PRAGMA table_info(coupons)")).rows;
   for (const name of ["reserved_cents", "redeemed_cents"]) {
@@ -134,6 +156,7 @@ export async function verifyStoreSchema(client, { applyContact = false } = {}) {
     await verifyCustomerNotificationsSchema(tx);
     await verifyTestOrdersSchema(tx);
     await verifyShippingCouponSchema(tx);
+    await verifyTrafficSchema(tx);
     if (applyContact) await tx.commit();
     else await tx.rollback();
     console.log(`Schema do banco verificado: ${expected.tag}.`);

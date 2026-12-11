@@ -85,6 +85,9 @@ describe("deployment database schema gate", () => {
     expect((await client.execute("SELECT * FROM coupons")).rows).toEqual([
       { id: "legacy", kind: "percent", value: 10, reserved_cents: 0, redeemed_cents: 0 },
     ]);
+    await expect(verifyStoreSchema(client)).rejects.toThrow("Tabela de origens");
+    const traffic = await readFile("drizzle/0027_traffic_attribution.sql", "utf8");
+    for (const sql of traffic.split("--> statement-breakpoint")) await client.execute(sql.trim());
     await verifyStoreSchema(client);
     await client.execute("DROP TRIGGER notify_outbox_immutable");
     await expect(verifyStoreSchema(client)).rejects.toThrow("imutabilidade");

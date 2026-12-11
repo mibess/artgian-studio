@@ -26,6 +26,7 @@ import {
 
 type CheckoutPayload = {
   checkoutMode?: unknown;
+  trafficVisitId?: unknown;
   addressId?: unknown;
   saveAddress?: unknown;
   label?: string;
@@ -252,7 +253,7 @@ export async function POST(request: Request) {
       quantity: selection.quantity,
       unitPriceCents: selection.product.unitPriceCents,
     }));
-    const prepared = await createOrReuseCheckoutOrder(db, orderValues, itemValues, payload.couponCode);
+    const prepared = await createOrReuseCheckoutOrder(db, orderValues, itemValues, payload.couponCode, payload.trafficVisitId);
     if (prepared.kind === "reused") {
       if (embedded) return Response.json({ paymentUrl: prepared.checkoutUrl, orderId: prepared.orderId });
       return Response.json({ checkoutUrl: prepared.checkoutUrl, orderId: prepared.orderId }, { status: 200 });

@@ -4,15 +4,21 @@ import { catalog } from "./fixtures/catalog";
 const product = catalog["porta-palhetas-solo"];
 let analytics: typeof import("../lib/analytics");
 let storage: Map<string, string>;
+let session: Map<string, string>;
 let browser: Window;
+let collect = vi.fn<typeof fetch>();
 
 beforeEach(async () => {
   vi.resetModules();
   vi.stubEnv("NEXT_PUBLIC_GA_MEASUREMENT_ID", "G-TEST123456");
   storage = new Map();
+  session = new Map();
+  collect = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", collect);
   browser = {
-    location: { origin: "https://artgian.com.br", hostname: "artgian.com.br", pathname: "/" },
+    location: { origin: "https://artgian.com.br", hostname: "artgian.com.br", pathname: "/", search: "" },
     localStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) },
+    sessionStorage: { getItem: (key: string) => session.get(key) ?? null, setItem: (key: string, value: string) => session.set(key, value), removeItem: (key: string) => session.delete(key) },
     dispatchEvent: vi.fn(),
   } as unknown as Window;
   vi.stubGlobal("window", browser);
@@ -20,7 +26,7 @@ beforeEach(async () => {
   analytics = await import("../lib/analytics");
 });
 
-afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 function commands() {
   return (browser.dataLayer || []).map((entry) => Array.from(entry as IArguments));
@@ -43,6 +49,74 @@ describe("store analytics privacy and measurement", () => {
     analytics.trackAddToCart(product, 1, product.variants[0].key);
     analytics.trackContactClick("https://wa.me/5516997432741?text=private-message");
     expect(browser.dataLayer).toBeUndefined();
+    expect(collect).not.toHaveBeenCalled();
+    expect(session.size).toBe(0);
+  });
+
+  it("keeps earlier refusals and requests consent again for the expanded statistics", () => {
+    storage.set("artgian:analytics-consent:v1", "accepted");
+    expect(analytics.readAnalyticsConsent()).toBeNull();
+    storage.set("artgian:analytics-consent:v1", "rejected");
+    expect(analytics.readAnalyticsConsent()).toBe("rejected");
+    analytics.saveAnalyticsConsent("accepted");
+    expect(analytics.readAnalyticsConsent()).toBe("accepted");
+  });
+
+  it("attributes only the allowed UTM on the incoming GA page view", async () => {
+    browser.location.search = "?utm_source=chatgpt.com&utm_campaign=private-name";
+    analytics.saveAnalyticsConsent("accepted");
+    analytics.syncAnalyticsPage(catalog);
+    const id = await analytics.checkoutTrafficVisitId();
+    expect(id).toMatch(/^[a-f0-9-]{36}$/);
+    expect(JSON.parse(String(collect.mock.calls[0][1]?.body))).toEqual({ id, source: "chatgpt" });
+    expect(events()[0][2]).toMatchObject({ page_location: "https://artgian.com.br/?utm_source=chatgpt.com" });
+    browser.location.search = "";
+    browser.location.pathname = product.href;
+    analytics.syncAnalyticsPage(catalog);
+    expect(events()[1][2]).toMatchObject({ page_location: `https://artgian.com.br${product.href}` });
+    expect(JSON.stringify(browser.dataLayer)).not.toContain("private-name");
+    expect(collect).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps only the first source in memory before consent, even without GA, and expires visits at checkout", async () => {
+    vi.stubEnv("NEXT_PUBLIC_GA_MEASUREMENT_ID", "");
+    vi.resetModules();
+    analytics = await import("../lib/analytics");
+    vi.useFakeTimers();
+    browser.location.search = "?utm_source=chatgpt.com&email=private@example.com";
+    analytics.syncAnalyticsPage(catalog);
+    expect(collect).not.toHaveBeenCalled();
+    expect(session.size).toBe(0);
+    browser.location.search = "";
+    browser.location.pathname = product.href;
+    analytics.saveAnalyticsConsent("accepted");
+    analytics.syncAnalyticsPage(catalog);
+    const id = await analytics.checkoutTrafficVisitId();
+    expect(JSON.parse(String(collect.mock.calls[0][1]?.body))).toEqual({ id, source: "chatgpt" });
+    vi.resetModules();
+    analytics = await import("../lib/analytics");
+    browser.location.pathname = "/comprar";
+    analytics.syncAnalyticsPage(catalog);
+    expect(await analytics.checkoutTrafficVisitId()).toBe(id);
+    expect(browser.gtag).toBeUndefined();
+    vi.advanceTimersByTime(30 * 60_000);
+    expect(await analytics.checkoutTrafficVisitId()).toBeUndefined();
+    expect(session.size).toBe(0);
+    expect(collect).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries without counting a second visit, and clears consented state on withdrawal", async () => {
+    collect.mockRejectedValueOnce(new Error("offline"));
+    analytics.saveAnalyticsConsent("accepted");
+    analytics.syncAnalyticsPage(catalog);
+    await Promise.resolve();
+    const id = await analytics.checkoutTrafficVisitId();
+    expect(collect).toHaveBeenCalledTimes(2);
+    expect(collect.mock.calls[0][1]?.body).toBe(collect.mock.calls[1][1]?.body);
+    expect(id).toBeDefined();
+    analytics.saveAnalyticsConsent("rejected");
+    expect(session.size).toBe(0);
+    expect(await analytics.checkoutTrafficVisitId()).toBeUndefined();
   });
 
   it("strips query strings and fragments and never sends the referrer's search", () => {

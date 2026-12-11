@@ -6,6 +6,7 @@ import {
   Bot,
   Boxes,
   BriefcaseBusiness,
+  ChartColumnIncreasing,
   ChevronDown,
   CircleAlert,
   ClipboardList,
@@ -32,7 +33,10 @@ import { signOutAdmin } from "../auth-actions";
 const groups = [
   {
     label: "Visão geral",
-    items: [{ href: "/admin", label: "Dashboard", icon: LayoutDashboard }],
+    items: [
+      { href: "/admin", label: "Dashboard", icon: LayoutDashboard },
+      { href: "/admin/origens", label: "Origens de tráfego", icon: ChartColumnIncreasing },
+    ],
   },
   {
     label: "Relacionamento",

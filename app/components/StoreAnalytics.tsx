@@ -38,7 +38,7 @@ export default function StoreAnalytics() {
     return () => document.removeEventListener("click", onClick);
   }, [consent, publicPage]);
 
-  if (!GA_MEASUREMENT_ID || !publicPage || consent === undefined) return null;
+  if (!publicPage || consent === undefined) return null;
 
   function choose(accepted: boolean) {
     saveAnalyticsConsent(accepted ? "accepted" : "rejected");
@@ -49,7 +49,7 @@ export default function StoreAnalytics() {
 
   return (
     <>
-      {consent === "accepted" && (
+      {GA_MEASUREMENT_ID && consent === "accepted" && (
         <Script
           id="artgian-google-analytics"
           src={`https://www.googletagmanager.com/gtag/js?id=${GA_MEASUREMENT_ID}`}
@@ -64,9 +64,10 @@ export default function StoreAnalytics() {
         >
           <p className="font-semibold">Sua privacidade importa</p>
           <p className="mt-2 text-sm leading-6">
-            Usamos cookies essenciais para o site funcionar. Com sua permissão,
-            o Google Analytics mede visitas, interesse nos produtos e cliques de
-            contato para melhorarmos a loja. Você pode mudar sua escolha a qualquer momento.
+            Usamos cookies essenciais para o site funcionar. Com sua permissão, medimos
+            de onde vêm as visitas e associamos essa origem aos pedidos para saber quais
+            canais geram vendas. {GA_MEASUREMENT_ID && "Também usamos o Google Analytics para medir o interesse nos produtos e os cliques de contato. "}
+            Você pode mudar sua escolha a qualquer momento.
           </p>
           <Link href="/politica-de-privacidade" className="mt-2 inline-block text-xs underline underline-offset-4">
             Política de privacidade

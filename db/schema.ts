@@ -98,6 +98,17 @@ export const orders = sqliteTable(
   ],
 );
 
+export const trafficVisits = sqliteTable("traffic_visits", {
+  id: text("id").primaryKey(),
+  source: text("source").notNull(),
+  createdAt: text("created_at").notNull(),
+}, table => [index("traffic_visits_created_at_idx").on(table.createdAt)]);
+
+export const orderTraffic = sqliteTable("order_traffic", {
+  orderId: text("order_id").primaryKey().references(() => orders.id, { onDelete: "cascade" }),
+  visitId: text("visit_id").notNull().references(() => trafficVisits.id, { onDelete: "cascade" }),
+}, table => [index("order_traffic_visit_idx").on(table.visitId)]);
+
 export const orderFulfillmentEvents = sqliteTable("order_fulfillment_events", {
   id: text("id").primaryKey(),
   orderId: text("order_id").notNull().references(() => orders.id, { onDelete: "cascade" }),

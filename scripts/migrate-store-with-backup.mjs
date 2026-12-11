@@ -4,7 +4,7 @@ import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { parseEnv } from "node:util";
-import { verifyFulfillmentSchema, verifyNotifySchema, verifyMcpSchema, verifyOrderMessagesSchema, verifyCustomerNotificationsSchema, verifyTestOrdersSchema, verifyShippingCouponSchema } from "./verify-store-schema.mjs";
+import { verifyFulfillmentSchema, verifyNotifySchema, verifyMcpSchema, verifyOrderMessagesSchema, verifyCustomerNotificationsSchema, verifyTestOrdersSchema, verifyShippingCouponSchema, verifyTrafficSchema } from "./verify-store-schema.mjs";
 
 // Explicit opt-in: a backup and local restore rehearsal always precede remote writes.
 const envFile = process.argv.find(arg => arg.startsWith("--env="))?.slice(6);
@@ -22,7 +22,8 @@ const chatOnly = process.argv.includes("--chat");
 const customerNotifyOnly = process.argv.includes("--customer-notify");
 const testOrdersOnly = process.argv.includes("--test-orders");
 const shippingCouponsOnly = process.argv.includes("--shipping-coupons");
-const additiveOnly = mcpOnly || chatOnly || customerNotifyOnly || testOrdersOnly || shippingCouponsOnly;
+const trafficOnly = process.argv.includes("--traffic");
+const additiveOnly = mcpOnly || chatOnly || customerNotifyOnly || testOrdersOnly || shippingCouponsOnly || trafficOnly;
 const selected = [
   [contactOnly, "0017_gorgeous_talon", "0018_sticky_phantom_reporter"],
   [paymentsOnly, "0018_sticky_phantom_reporter", "0019_sparkling_dust"],
@@ -33,8 +34,9 @@ const selected = [
   [customerNotifyOnly, "0023_order_item_messages", "0024_customer_notifications"],
   [testOrdersOnly, "0024_customer_notifications", "0025_test_orders"],
   [shippingCouponsOnly, "0025_test_orders", "0026_shipping_coupon_budget"],
+  [trafficOnly, "0026_shipping_coupon_budget", "0027_traffic_attribution"],
 ].filter(([active]) => active);
-if (selected.length > 1) throw new Error("Selecione apenas uma migração: --contact, --payments, --fulfillment, --notify, --mcp, --chat, --customer-notify, --test-orders ou --shipping-coupons.");
+if (selected.length > 1) throw new Error("Selecione apenas uma migração por execução.");
 const baselineTag = selected[0]?.[1] ?? "0014_unusual_cassandra_nova";
 const pendingTags = selected.length ? [selected[0][2]] : ["0015_gray_manta", "0016_volatile_namor", "0017_gorgeous_talon"];
 const migrations = await Promise.all(journal.map(async entry => {
@@ -77,7 +79,9 @@ async function latestMigration(connection) {
 }
 
 async function validateNewSchema(connection) {
-  if (shippingCouponsOnly) {
+  if (trafficOnly) {
+    await verifyTrafficSchema(connection);
+  } else if (shippingCouponsOnly) {
     await verifyShippingCouponSchema(connection);
   } else if (testOrdersOnly) {
     await verifyTestOrdersSchema(connection);

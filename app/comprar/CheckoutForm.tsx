@@ -7,6 +7,7 @@ import { Barcode, CreditCard, LockKeyhole, MapPin, Plus, QrCode, UserRound } fro
 import { cartProductName, cartSelections, type CartItem } from "../../lib/cart";
 import { formatCpf, formatPhone, hasFullName, isValidCpf } from "../../lib/brazil";
 import { formatBrl } from "../../lib/catalog";
+import { checkoutTrafficVisitId } from "../../lib/analytics";
 import { deliveryEstimate, fulfillmentSummary, preparationSummary } from "../../lib/product-fulfillment";
 import type { ShippingOption } from "../../lib/shipping";
 import ProductColorImage from "../components/ProductColorImage";
@@ -291,6 +292,7 @@ export default function CheckoutForm({
           expectedSubtotalCents: subtotalCents,
           checkoutMode: "embedded",
           ...payload,
+          trafficVisitId: await checkoutTrafficVisitId(),
           customerName,
           customerPhone,
           whatsappOptIn,

@@ -19,7 +19,10 @@ export default defineConfig({
       cookies: [],
       origins: [{
         origin: baseURL,
-        localStorage: [{ name: "artgian:recess-notice:2026", value: "seen" }],
+        localStorage: [
+          { name: "artgian:recess-notice:2026", value: "seen" },
+          { name: "artgian:analytics-consent:v2", value: "rejected" },
+        ],
       }],
     },
     launchOptions: {
